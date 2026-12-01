@@ -4,12 +4,13 @@ import os
 import uuid
 from typing import Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from src.core.config import settings
 from src.db.session import get_db, SessionLocal
-from src.db.models import User, ActionProposal, AuditLog
+from src.db.models import User, ActionProposal, AuditLog, ActionExecution
 from src.api.schemas import (
     QueryRequest, QueryResponse,
     ActionProposeRequest, ActionProposalResponse,
@@ -23,6 +24,11 @@ from src.api.deps import (
 )
 from src.actions.schema import ActionValidationError
 from src.actions.executor import ActionExecutor
+from src.actions.state_machine import (
+    atomic_transition,
+    validate_transition,
+    InvalidStateTransitionError,
+)
 from src.pipeline import search_single
 from src.retrieval.temporal import parse_iso_datetime
 from src.core.auth import create_access_token, get_password_hash, verify_password, has_sufficient_role
@@ -64,12 +70,30 @@ def get_demo_user(db: Session) -> User:
 # ---------------------------------------------------------------------------
 # Background Execution Worker
 # ---------------------------------------------------------------------------
+# NOTE: FastAPI BackgroundTasks runs in-process and is NOT durable across
+# server restarts, crashes, or serverless function timeouts.
+# Production replacement: enqueue execution jobs to a durable task queue
+# (e.g., Celery + Redis, Temporal, or AWS SQS + worker) keyed by idempotency_key.
 def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = None):
-    """Decoupled background execution of approved action proposals."""
+    """Idempotent background execution of approved action proposals."""
     db: Session = SessionLocal()
+    idempotency_key = f"exec:{proposal_id}"
     try:
         proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
-        if not proposal:
+        if not proposal or proposal.status != "approved":
+            return
+
+        # Claim execution slot via unique idempotency_key so retries never double-execute
+        exec_record = ActionExecution(
+            proposal_id=proposal_id,
+            idempotency_key=idempotency_key,
+            status="running",
+        )
+        db.add(exec_record)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
             return
 
         # Fetch user credentials if available
@@ -83,11 +107,17 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
         executor = ActionExecutor()
         try:
             results = executor.execute(proposal.payload, user_credentials=user_creds)
+            validate_transition(proposal.status, "executed")
             proposal.status = "executed"
             proposal.execution_result = results
+            exec_record.status = "executed"
+            exec_record.result = results
         except Exception as e:
-            proposal.status = "failed"
+            if proposal.status == "approved":
+                proposal.status = "failed"
             proposal.execution_result = {"error": str(e)}
+            exec_record.status = "failed"
+            exec_record.result = {"error": str(e)}
 
         # Write execution to audit log with user id
         audit = AuditLog(
@@ -97,6 +127,7 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
             resource_id=proposal.id,
             details={
                 "status": proposal.status,
+                "idempotency_key": idempotency_key,
                 "result": proposal.execution_result
             }
         )
@@ -368,39 +399,44 @@ def approve_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("operator"))
 ):
-    """Only operator+ can approve actions; writes to audit_log with user id."""
-    proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
-    if not proposal:
-        raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
-
-    # State Machine: Proposal can NEVER execute without approval, can't be approved twice, rejected can never execute
-    if proposal.status == "approved" or proposal.status == "executed":
-        raise HTTPException(status_code=400, detail=f"Invalid state: proposal '{proposal_id}' has already been {proposal.status}")
-
-    if proposal.status == "rejected":
-        raise HTTPException(status_code=400, detail=f"Invalid state: rejected proposal '{proposal_id}' cannot be approved or executed")
-
-    if proposal.status != "proposed":
+    """Only operator+ can approve actions; atomic transition prevents double-execution."""
+    # Atomic conditional UPDATE: only one concurrent caller can transition proposed -> approved
+    won = atomic_transition(db, proposal_id, "proposed", "approved")
+    if not won:
+        db.rollback()
+        proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
+        if not proposal:
+            raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
+        if proposal.status in ("approved", "executed"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Invalid state: proposal '{proposal_id}' has already been {proposal.status}",
+            )
+        if proposal.status == "rejected":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid state: rejected proposal '{proposal_id}' cannot be approved or executed",
+            )
         raise HTTPException(status_code=400, detail=f"Invalid proposal state '{proposal.status}' for approval")
 
-    proposal.status = "approved"
+    proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
 
     # Write approval to audit log with operator user id
     audit = AuditLog(
         user_id=current_user.id,
         action="approve",
         resource_type="action_proposal",
-        resource_id=proposal.id,
-        details={"command": proposal.command}
+        resource_id=proposal_id,
+        details={"command": proposal.command if proposal else ""}
     )
     db.add(audit)
     db.commit()
 
     # Schedule decoupled background execution
-    background_tasks.add_task(execute_proposal_background, proposal.id, current_user.id)
+    background_tasks.add_task(execute_proposal_background, proposal_id, current_user.id)
 
     return ActionApproveResponse(
-        id=proposal.id,
+        id=proposal_id,
         status="approved",
         message="Action proposal approved successfully. Execution enqueued in background."
     )
@@ -425,14 +461,19 @@ def reject_action(
             detail="Forbidden: Only the proposal owner, an operator, or an admin can reject this proposal.",
         )
 
-    # State Machine: Once executed or approved, cannot reject; rejected cannot be re-rejected
-    if proposal.status == "executed":
-        raise HTTPException(status_code=400, detail="Cannot reject an already executed proposal")
+    try:
+        validate_transition(proposal.status, "rejected")
+    except InvalidStateTransitionError:
+        if proposal.status == "executed":
+            raise HTTPException(status_code=400, detail="Cannot reject an already executed proposal")
+        if proposal.status == "rejected":
+            raise HTTPException(status_code=400, detail="Proposal is already rejected")
+        raise HTTPException(status_code=400, detail=f"Cannot reject proposal in state '{proposal.status}'")
 
-    if proposal.status == "rejected":
-        raise HTTPException(status_code=400, detail="Proposal is already rejected")
-
-    proposal.status = "rejected"
+    won = atomic_transition(db, proposal_id, "proposed", "rejected")
+    if not won:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Proposal state changed concurrently; cannot reject")
 
     # Write rejection to audit log with user id
     audit = AuditLog(

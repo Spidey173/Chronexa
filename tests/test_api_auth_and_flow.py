@@ -155,9 +155,9 @@ def test_state_machine_double_approval_rejected(client, users, db_session):
     res_appr1 = client.post(f"/actions/{prop_id}/approve", headers=op_headers)
     assert res_appr1.status_code == 200
 
-    # Second approval -> 400 (Cannot be approved twice)
+    # Second approval -> 409 Conflict (Cannot be approved twice)
     res_appr2 = client.post(f"/actions/{prop_id}/approve", headers=op_headers)
-    assert res_appr2.status_code == 400
+    assert res_appr2.status_code == 409
     assert "already" in res_appr2.json()["detail"].lower()
 
 
@@ -361,3 +361,70 @@ def test_unauthenticated_query_and_api_action_blocked_unless_demo_mode(client, m
         res_q = client.post("/api/search", json={"query": "launch date", "mode": "bm25", "top_k": 2})
         assert res_q.status_code == 200
     assert any("DEMO_MODE=true" in rec.message for rec in caplog.records)
+
+
+def test_concurrent_approve_executes_exactly_once(client, users, db_session):
+    from concurrent.futures import ThreadPoolExecutor
+    from src.db.models import ActionExecution
+
+    operator = users["operator"]
+    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+
+    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=op_headers)
+    assert res_prop.status_code == 200
+    prop_id = res_prop.json()["id"]
+
+    def do_approve(_):
+        return client.post(f"/actions/{prop_id}/approve", headers=op_headers)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        responses = list(pool.map(do_approve, range(5)))
+
+    status_codes = [r.status_code for r in responses]
+    assert status_codes.count(200) == 1
+    assert status_codes.count(409) == 4
+
+    db_session.expire_all()
+    approve_logs = db_session.query(AuditLog).filter(
+        AuditLog.resource_id == prop_id,
+        AuditLog.action == "approve",
+    ).all()
+    execute_logs = db_session.query(AuditLog).filter(
+        AuditLog.resource_id == prop_id,
+        AuditLog.action == "execute",
+    ).all()
+    exec_records = db_session.query(ActionExecution).filter(
+        ActionExecution.proposal_id == prop_id
+    ).all()
+
+    assert len(approve_logs) == 1
+    assert len(execute_logs) == 1
+    assert len(exec_records) == 1
+    assert exec_records[0].idempotency_key == f"exec:{prop_id}"
+
+
+def test_execute_proposal_background_idempotent_retry(client, users, db_session):
+    from src.api.routes import execute_proposal_background
+    from src.db.models import ActionExecution
+
+    operator = users["operator"]
+    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+
+    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=op_headers)
+    prop_id = res_prop.json()["id"]
+    assert client.post(f"/actions/{prop_id}/approve", headers=op_headers).status_code == 200
+
+    # Simulate a retry of the background worker
+    execute_proposal_background(prop_id, operator.id)
+
+    db_session.expire_all()
+    execute_logs = db_session.query(AuditLog).filter(
+        AuditLog.resource_id == prop_id,
+        AuditLog.action == "execute",
+    ).all()
+    exec_records = db_session.query(ActionExecution).filter(
+        ActionExecution.proposal_id == prop_id
+    ).all()
+
+    assert len(execute_logs) == 1
+    assert len(exec_records) == 1

@@ -59,3 +59,14 @@ class RateLimitRecord(Base):
     client_ip = Column(String(45), index=True, nullable=False)
     timestamp = Column(Float, index=True, nullable=False)
 
+
+class ActionExecution(Base):
+    __tablename__ = "action_executions"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    proposal_id = Column(String(36), ForeignKey("action_proposals.id", ondelete="CASCADE"), nullable=False, index=True)
+    idempotency_key = Column(String(128), unique=True, nullable=False, index=True)
+    status = Column(String(32), default="running", nullable=False)  # running, executed, failed
+    result = Column(JSON, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
