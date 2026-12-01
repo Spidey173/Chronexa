@@ -229,10 +229,13 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 app.include_router(router)
 
 
-# Root route: serve index.html if it exists, or API info
+FRONTEND_DIR = ROOT_DIR / "frontend"
+
+
+# Root route: serve frontend/index.html if it exists, or API info
 @app.get("/", include_in_schema=False)
 def serve_root():
-    index_path = ROOT_DIR / "index.html"
+    index_path = FRONTEND_DIR / "index.html"
     if index_path.exists():
         return FileResponse(str(index_path))
     return {
@@ -245,7 +248,7 @@ def serve_root():
 
 @app.get("/styles.css", include_in_schema=False)
 def serve_styles():
-    p = ROOT_DIR / "styles.css"
+    p = FRONTEND_DIR / "styles.css"
     if p.exists():
         return FileResponse(str(p), media_type="text/css")
     raise StarletteHTTPException(status_code=404, detail="styles.css not found")
@@ -253,7 +256,7 @@ def serve_styles():
 
 @app.get("/data.js", include_in_schema=False)
 def serve_data():
-    p = ROOT_DIR / "data.js"
+    p = FRONTEND_DIR / "data.js"
     if p.exists():
         return FileResponse(str(p), media_type="application/javascript")
     raise StarletteHTTPException(status_code=404, detail="data.js not found")
@@ -261,7 +264,7 @@ def serve_data():
 
 @app.get("/app.js", include_in_schema=False)
 def serve_app_js():
-    p = ROOT_DIR / "app.js"
+    p = FRONTEND_DIR / "app.js"
     if p.exists():
         return FileResponse(str(p), media_type="application/javascript")
     raise StarletteHTTPException(status_code=404, detail="app.js not found")

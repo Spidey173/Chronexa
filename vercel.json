@@ -1,5 +1,9 @@
 {
   "cleanUrls": true,
+  "rewrites": [
+    { "source": "/", "destination": "/frontend/index.html" },
+    { "source": "/(app\\.js|data\\.js|styles\\.css)", "destination": "/frontend/$1" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

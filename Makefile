@@ -11,10 +11,11 @@ test:
 
 lint:
 	ruff check src tests eval eval_harness api
+	ruff format --check src tests eval eval_harness api
+	mypy src/core src/api
 
 format:
-	black --check src tests api
+	ruff format src tests eval eval_harness api
 
 eval:
 	./run.sh eval
-

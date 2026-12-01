@@ -24,3 +24,32 @@ extend-exclude = '''
 )/
 '''
 
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = false
+warn_unused_ignores = true
+exclude = ["alembic/versions", "fastembed_cache", ".venv"]
+
+# TODO: Gradually enable strict typing on the remaining modules below:
+# - src.actions.*
+# - src.retrieval.*
+# - src.ingestion.*
+# - src.generation.*
+# - src.db.*
+# - src.pipeline, src.server
+# - eval.*, eval_harness.*, tests.*
+[[tool.mypy.overrides]]
+module = [
+    "src.actions.*",
+    "src.retrieval.*",
+    "src.ingestion.*",
+    "src.generation.*",
+    "src.db.*",
+    "src.pipeline",
+    "src.server",
+    "eval.*",
+    "eval_harness.*",
+    "tests.*",
+]
+ignore_errors = true

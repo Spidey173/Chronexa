@@ -8,7 +8,7 @@ on:
 
 jobs:
   lint:
-    name: Code Quality & Lint
+    name: Code Quality, Format & Type Check
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -19,13 +19,17 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install linter
-        run: pip install flake8
+      - name: Install lint and type-check tools
+        run: pip install "ruff>=0.6.0" "mypy>=1.11.0" -r requirements.txt
 
-      - name: Run syntax error & undefined names check
+      - name: Run ruff lint and format checks
         run: |
-          # Stop build on syntax errors or undefined symbols
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=.venv,__pycache__,alembic/versions
+          ruff check src tests eval eval_harness api
+          ruff format --check src tests eval eval_harness api
+
+      - name: Run mypy type check on core and api
+        run: |
+          mypy src/core src/api
 
   test:
     name: Test & Evaluate (Python ${{ matrix.python-version }})
@@ -55,7 +59,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run automated tests with coverage
+      - name: Run automated tests (including security suite) with coverage
         run: |
           pytest tests/ -v --cov=src --cov-report=term-missing --cov-report=xml
 
