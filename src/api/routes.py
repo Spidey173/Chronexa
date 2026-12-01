@@ -1,8 +1,9 @@
 """FastAPI route definitions for Chronexa: /query, /actions/propose, approve, reject, /health."""
+import logging
 import os
 import uuid
 from typing import Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -24,20 +25,35 @@ from src.actions.schema import ActionValidationError
 from src.actions.executor import ActionExecutor
 from src.pipeline import search_single
 from src.retrieval.temporal import parse_iso_datetime
-from src.core.auth import create_access_token, get_password_hash, verify_password
+from src.core.auth import create_access_token, get_password_hash, verify_password, has_sufficient_role
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def get_or_create_default_user(db: Session) -> User:
-    """Helper for legacy compatibility routes when no auth header is sent."""
+def _require_demo_or_401(current_user: Optional[User], route_label: str) -> Optional[User]:
+    """Allow unauthenticated access ONLY when DEMO_MODE=true, logging a warning."""
+    if current_user is not None:
+        return current_user
+    if getattr(settings, "DEMO_MODE", False):
+        logger.warning("DEMO_MODE=true: allowing unauthenticated access to %s", route_label)
+        return None
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Missing Bearer authentication token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def get_demo_user(db: Session) -> User:
+    """Return a low-privilege demo viewer account when DEMO_MODE=true."""
     u = db.query(User).filter(User.email == "demo@chronexa.local").first()
     if not u:
         u = User(
             id=str(uuid.uuid4()),
             email="demo@chronexa.local",
-            role="operator",
-            hashed_password=get_password_hash("demo123")
+            role="viewer",
+            hashed_password=None,
         )
         db.add(u)
         db.commit()
@@ -147,6 +163,7 @@ def search_query(
     engine: EngineState = Depends(get_engine),
     current_user: Optional[User] = Depends(get_optional_current_user)
 ):
+    _require_demo_or_401(current_user, "/query")
     if not req.query or not req.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty and must be a string")
 
@@ -334,8 +351,10 @@ def api_action_compat(
     engine: EngineState = Depends(get_engine),
     current_user: Optional[User] = Depends(get_optional_current_user)
 ):
-    """Legacy compatibility route for index.html."""
-    user = current_user or get_or_create_default_user(db)
+    """Legacy compatibility route for frontend; requires auth unless DEMO_MODE=true."""
+    user = _require_demo_or_401(current_user, "/api/action")
+    if user is None:
+        user = get_demo_user(db)
     return _propose_action_impl(req, db, engine, user)
 
 
@@ -393,10 +412,18 @@ def reject_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """Rejects proposal and writes to audit_log with user id."""
+    """Rejects proposal (owner, operator, or admin only) and writes to audit_log with user id."""
     proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
     if not proposal:
         raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
+
+    is_owner = proposal.user_id == current_user.id
+    is_privileged = has_sufficient_role(current_user.role, "operator")
+    if not (is_owner or is_privileged):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Only the proposal owner, an operator, or an admin can reject this proposal.",
+        )
 
     # State Machine: Once executed or approved, cannot reject; rejected cannot be re-rejected
     if proposal.status == "executed":
@@ -429,11 +456,19 @@ def reject_action(
 def get_action_proposal(
     proposal_id: str,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_optional_current_user)
+    current_user: User = Depends(get_current_user)
 ):
     proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
     if not proposal:
         raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
+
+    is_owner = proposal.user_id == current_user.id
+    is_privileged = has_sufficient_role(current_user.role, "operator")
+    if not (is_owner or is_privileged):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: You do not have permission to view this action proposal.",
+        )
 
     return _proposal_to_response(proposal, include_execution_result=True)
 

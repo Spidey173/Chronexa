@@ -2,8 +2,15 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api.app import app
+from src.api.app import app, reset_rate_limits
 from src.api.deps import EngineState
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits_per_test():
+    reset_rate_limits()
+    yield
+    reset_rate_limits()
 
 
 @pytest.fixture(scope="module")

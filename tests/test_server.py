@@ -8,7 +8,31 @@ Tests cover:
 - Security enforcement (security headers, CORS, payload size limits)
 - File access restrictions (blocking .env, .git, and internal source code)
 """
+import uuid
+import pytest
 from src.api.app import MAX_REQUEST_BODY_BYTES, reset_rate_limits
+from src.core.auth import create_access_token, get_password_hash
+from src.db.models import User
+from src.db.session import SessionLocal
+
+
+@pytest.fixture
+def auth_headers():
+    db = SessionLocal()
+    try:
+        user = User(
+            id=str(uuid.uuid4()),
+            email=f"server_test_{uuid.uuid4().hex[:6]}@chronexa.test",
+            hashed_password=get_password_hash("testpass123"),
+            role="viewer",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
+        return {"Authorization": f"Bearer {token}"}
+    finally:
+        db.close()
 
 
 def test_health_endpoint(client):
@@ -26,13 +50,13 @@ def test_health_endpoint(client):
     assert res2.json().get("status") == "ok"
 
 
-def test_search_post_valid_hybrid(client):
+def test_search_post_valid_hybrid(client, auth_headers):
     res = client.post("/api/search", json={
         "query": "When is Route Planner v2 launching?",
         "as_of": "2026-09-18T18:00:00-07:00",
         "mode": "hybrid",
         "top_k": 5
-    })
+    }, headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
     assert "results" in body
@@ -41,8 +65,8 @@ def test_search_post_valid_hybrid(client):
     assert len(body["results"]) == 5
 
 
-def test_search_get_query_params(client):
-    res = client.get("/api/search?q=geocoding+regression&mode=bm25&top_k=3")
+def test_search_get_query_params(client, auth_headers):
+    res = client.get("/api/search?q=geocoding+regression&mode=bm25&top_k=3", headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
     assert "results" in body
@@ -50,57 +74,57 @@ def test_search_get_query_params(client):
     assert len(body["results"]) <= 3
 
 
-def test_search_rejects_empty_query(client):
+def test_search_rejects_empty_query(client, auth_headers):
     res = client.post("/api/search", json={
         "query": "   ",
         "as_of": "2026-09-18T18:00:00-07:00"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
     assert "empty" in body["error"].lower()
 
 
-def test_search_rejects_invalid_mode(client):
+def test_search_rejects_invalid_mode(client, auth_headers):
     res = client.post("/api/search", json={
         "query": "launch date",
         "mode": "unsupported_mode"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
     assert "invalid mode" in body["error"].lower()
 
 
-def test_search_rejects_out_of_bounds_top_k(client):
+def test_search_rejects_out_of_bounds_top_k(client, auth_headers):
     res = client.post("/api/search", json={
         "query": "launch date",
         "top_k": 0
-    })
+    }, headers=auth_headers)
     assert res.status_code == 400
 
     res2 = client.post("/api/search", json={
         "query": "launch date",
         "top_k": 100
-    })
+    }, headers=auth_headers)
     assert res2.status_code == 400
 
 
-def test_search_rejects_malformed_as_of(client):
+def test_search_rejects_malformed_as_of(client, auth_headers):
     res = client.post("/api/search", json={
         "query": "launch date",
         "as_of": "not-a-real-date"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 400
     body = res.json()
     assert "as_of" in body.get("error", "").lower()
 
 
-def test_action_parsing_app_open(client):
+def test_action_parsing_app_open(client, auth_headers):
     res = client.post("/api/action", json={
         "command": "Open Figma",
         "as_of": "2026-09-18T18:00:00-07:00"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
     assert body.get("command") == "Open Figma"
@@ -110,11 +134,11 @@ def test_action_parsing_app_open(client):
     assert predicted[0]["args"]["app"] == "Figma"
 
 
-def test_action_parsing_destructive_confirm(client):
+def test_action_parsing_destructive_confirm(client, auth_headers):
     res = client.post("/api/action", json={
         "command": "Delete all my emails from Marcus",
         "as_of": "2026-09-18T18:00:00-07:00"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
     predicted = body.get("predicted", [])
@@ -122,11 +146,11 @@ def test_action_parsing_destructive_confirm(client):
     assert predicted[0]["type"] == "confirm"
 
 
-def test_action_parsing_ambiguity_clarify(client):
+def test_action_parsing_ambiguity_clarify(client, auth_headers):
     res = client.post("/api/action", json={
         "command": "Message Sarah about the pricing proposal",
         "as_of": "2026-09-18T18:00:00-07:00"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
     predicted = body.get("predicted", [])
@@ -134,35 +158,35 @@ def test_action_parsing_ambiguity_clarify(client):
     assert predicted[0]["type"] == "clarify"
 
 
-def test_action_rejects_missing_command(client):
+def test_action_rejects_missing_command(client, auth_headers):
     res = client.post("/api/action", json={
         "command": ""
-    })
+    }, headers=auth_headers)
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
 
 
-def test_action_rejects_malformed_as_of(client):
+def test_action_rejects_malformed_as_of(client, auth_headers):
     res = client.post("/api/action", json={
         "command": "Open Figma",
         "as_of": "2026-99-99T99:99:99"
-    })
+    }, headers=auth_headers)
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
 
 
-def test_malformed_json_body(client):
-    res = client.post("/api/search", content=b"not-json{{{", headers={"Content-Type": "application/json"})
+def test_malformed_json_body(client, auth_headers):
+    res = client.post("/api/search", content=b"not-json{{{", headers={"Content-Type": "application/json", **auth_headers})
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
 
 
-def test_payload_too_large_rejected(client):
+def test_payload_too_large_rejected(client, auth_headers):
     large_payload = b"x" * (MAX_REQUEST_BODY_BYTES + 1024)
-    res = client.post("/api/search", content=large_payload, headers={"Content-Type": "application/json"})
+    res = client.post("/api/search", content=large_payload, headers={"Content-Type": "application/json", **auth_headers})
     assert res.status_code == 413
 
 
@@ -336,7 +360,7 @@ def test_vector_store_health_reports_count(client):
     assert body.get("database") == "connected"
 
 
-def test_search_rerank_toggle(client):
+def test_search_rerank_toggle(client, auth_headers):
     # Fast mode (rerank=False, default)
     res_fast = client.post("/api/search", json={
         "query": "When is Route Planner v2 launching?",
@@ -344,7 +368,7 @@ def test_search_rerank_toggle(client):
         "mode": "hybrid",
         "top_k": 3,
         "rerank": False
-    })
+    }, headers=auth_headers)
     assert res_fast.status_code == 200
     assert len(res_fast.json()["results"]) == 3
 
@@ -355,7 +379,7 @@ def test_search_rerank_toggle(client):
         "mode": "hybrid",
         "top_k": 3,
         "rerank": True
-    })
+    }, headers=auth_headers)
     assert res_deep.status_code == 200
     assert len(res_deep.json()["results"]) == 3
 

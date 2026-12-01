@@ -269,3 +269,95 @@ def test_role_update_requires_admin_and_logs_audit(client, users, db_session):
     assert audit.user_id == admin.id
     assert audit.details["old_role"] == "viewer"
     assert audit.details["new_role"] == "operator"
+
+
+def test_get_action_proposal_requires_auth_and_ownership_or_role(client, users, db_session):
+    viewer = users["viewer"]
+    operator = users["operator"]
+    admin = users["admin"]
+
+    other_viewer = User(
+        id=str(uuid.uuid4()),
+        email=f"other_{uuid.uuid4().hex[:6]}@chronexa.test",
+        hashed_password=get_password_hash("password123"),
+        role="viewer",
+    )
+    db_session.add(other_viewer)
+    db_session.commit()
+    db_session.refresh(other_viewer)
+
+    viewer_headers = {"Authorization": f"Bearer {create_access_token({'sub': viewer.id, 'email': viewer.email, 'role': viewer.role})}"}
+    other_headers = {"Authorization": f"Bearer {create_access_token({'sub': other_viewer.id, 'email': other_viewer.email, 'role': other_viewer.role})}"}
+    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+    admin_headers = {"Authorization": f"Bearer {create_access_token({'sub': admin.id, 'email': admin.email, 'role': admin.role})}"}
+
+    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers)
+    assert res_prop.status_code == 200
+    prop_id = res_prop.json()["id"]
+
+    # Unauthenticated -> 401
+    assert client.get(f"/actions/{prop_id}").status_code == 401
+
+    # Wrong user (another viewer) -> 403
+    assert client.get(f"/actions/{prop_id}", headers=other_headers).status_code == 403
+
+    # Owner, operator, and admin -> 200
+    assert client.get(f"/actions/{prop_id}", headers=viewer_headers).status_code == 200
+    assert client.get(f"/actions/{prop_id}", headers=op_headers).status_code == 200
+    assert client.get(f"/actions/{prop_id}", headers=admin_headers).status_code == 200
+
+    # Nonexistent -> 404
+    assert client.get("/actions/nonexistent-id", headers=admin_headers).status_code == 404
+
+
+def test_reject_action_requires_ownership_or_operator(client, users, db_session):
+    viewer = users["viewer"]
+    operator = users["operator"]
+
+    other_viewer = User(
+        id=str(uuid.uuid4()),
+        email=f"other_rej_{uuid.uuid4().hex[:6]}@chronexa.test",
+        hashed_password=get_password_hash("password123"),
+        role="viewer",
+    )
+    db_session.add(other_viewer)
+    db_session.commit()
+    db_session.refresh(other_viewer)
+
+    viewer_headers = {"Authorization": f"Bearer {create_access_token({'sub': viewer.id, 'email': viewer.email, 'role': viewer.role})}"}
+    other_headers = {"Authorization": f"Bearer {create_access_token({'sub': other_viewer.id, 'email': other_viewer.email, 'role': other_viewer.role})}"}
+    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+
+    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers)
+    prop_id = res_prop.json()["id"]
+
+    # Wrong user (another viewer) cannot reject -> 403
+    assert client.post(f"/actions/{prop_id}/reject", headers=other_headers).status_code == 403
+
+    # Owner can reject -> 200
+    assert client.post(f"/actions/{prop_id}/reject", headers=viewer_headers).status_code == 200
+
+    # Operator can reject another proposal -> 200
+    res_prop2 = client.post("/actions/propose", json={"command": "Open Slack"}, headers=viewer_headers)
+    prop_id2 = res_prop2.json()["id"]
+    assert client.post(f"/actions/{prop_id2}/reject", headers=op_headers).status_code == 200
+
+
+def test_unauthenticated_query_and_api_action_blocked_unless_demo_mode(client, monkeypatch, caplog):
+    from src.core.config import settings
+
+    # Default DEMO_MODE=false -> 401 on /query, /api/search, /api/action
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    assert client.post("/query", json={"query": "launch date"}).status_code == 401
+    assert client.get("/query?q=launch+date").status_code == 401
+    assert client.post("/api/search", json={"query": "launch date"}).status_code == 401
+    assert client.post("/api/action", json={"command": "Open Figma"}).status_code == 401
+
+    # With DEMO_MODE=true -> allowed with warning logged, demo user is viewer (not operator)
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    with caplog.at_level("WARNING"):
+        res_act = client.post("/api/action", json={"command": "Open Figma"})
+        assert res_act.status_code == 200
+        res_q = client.post("/api/search", json={"query": "launch date", "mode": "bm25", "top_k": 2})
+        assert res_q.status_code == 200
+    assert any("DEMO_MODE=true" in rec.message for rec in caplog.records)
