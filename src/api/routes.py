@@ -449,7 +449,7 @@ class LoginRequest(BaseModel):
 class RegisterRequest(BaseModel):
     email: str
     password: str
-    role: str = "viewer"  # viewer, operator, admin
+    role: Optional[str] = None  # Ignored on public registration; all new users start as viewer
     oauth_tokens: Optional[Dict[str, Any]] = None
 
 
@@ -460,21 +460,30 @@ class TokenResponse(BaseModel):
     user_id: str
 
 
+class RoleUpdateRequest(BaseModel):
+    role: str
+
+
+class RoleUpdateResponse(BaseModel):
+    user_id: str
+    email: str
+    role: str
+
+
 @router.post("/auth/register", response_model=TokenResponse, tags=["Auth"])
 def register_user(req: RegisterRequest, db: Session = Depends(get_db)):
     existing = db.query(User).filter(User.email == req.email).first()
     if existing:
         raise HTTPException(status_code=400, detail=f"User with email '{req.email}' already exists")
 
-    if req.role not in ("viewer", "operator", "admin"):
-        raise HTTPException(status_code=400, detail="Invalid role: must be viewer, operator, or admin")
-
+    # Always assign lowest-privilege 'viewer' role regardless of client-supplied 'role'
+    assigned_role = "viewer"
     hashed = get_password_hash(req.password)
     user = User(
         id=str(uuid.uuid4()),
         email=req.email,
         hashed_password=hashed,
-        role=req.role,
+        role=assigned_role,
         oauth_tokens=req.oauth_tokens
     )
     db.add(user)
@@ -483,6 +492,41 @@ def register_user(req: RegisterRequest, db: Session = Depends(get_db)):
 
     token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
     return TokenResponse(access_token=token, token_type="bearer", role=user.role, user_id=user.id)
+
+
+@router.patch("/auth/users/{user_id}/role", response_model=RoleUpdateResponse, tags=["Auth"])
+def update_user_role(
+    user_id: str,
+    req: RoleUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("admin")),
+):
+    """Admin-only endpoint to change a user's role, recording an AuditLog entry."""
+    if req.role not in ("viewer", "operator", "admin"):
+        raise HTTPException(status_code=400, detail="Invalid role: must be viewer, operator, or admin")
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail=f"User '{user_id}' not found")
+
+    old_role = target_user.role
+    target_user.role = req.role
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="role_change",
+        resource_type="user",
+        resource_id=target_user.id,
+        details={
+            "old_role": old_role,
+            "new_role": req.role,
+            "target_email": target_user.email,
+        },
+    )
+    db.add(audit)
+    db.commit()
+    db.refresh(target_user)
+
+    return RoleUpdateResponse(user_id=target_user.id, email=target_user.email, role=target_user.role)
 
 
 @router.post("/auth/token", response_model=TokenResponse, tags=["Auth"])

@@ -198,3 +198,74 @@ def test_state_machine_rejected_cannot_be_approved_or_executed(client, users, db
     p_final = db_session.query(ActionProposal).filter(ActionProposal.id == prop_id).first()
     assert p_final.status == "rejected"
     assert p_final.execution_result is None
+
+
+def test_register_ignores_requested_role_and_assigns_viewer(client, db_session):
+    for attempted_role in ("admin", "operator"):
+        email = f"reg_{attempted_role}_{uuid.uuid4().hex[:6]}@chronexa.test"
+        res = client.post(
+            "/auth/register",
+            json={"email": email, "password": "password123", "role": attempted_role},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["role"] == "viewer"
+        db_user = db_session.query(User).filter(User.id == body["user_id"]).first()
+        assert db_user is not None
+        assert db_user.role == "viewer"
+
+
+def test_role_update_requires_admin_and_logs_audit(client, users, db_session):
+    viewer = users["viewer"]
+    operator = users["operator"]
+    admin = users["admin"]
+
+    viewer_token = create_access_token({"sub": viewer.id, "email": viewer.email, "role": viewer.role})
+    op_token = create_access_token({"sub": operator.id, "email": operator.email, "role": operator.role})
+    admin_token = create_access_token({"sub": admin.id, "email": admin.email, "role": admin.role})
+
+    # Unauthenticated -> 401
+    res_unauth = client.patch(f"/auth/users/{viewer.id}/role", json={"role": "operator"})
+    assert res_unauth.status_code == 401
+
+    # Viewer cannot change roles -> 403
+    res_viewer = client.patch(
+        f"/auth/users/{viewer.id}/role",
+        json={"role": "admin"},
+        headers={"Authorization": f"Bearer {viewer_token}"},
+    )
+    assert res_viewer.status_code == 403
+
+    # Operator cannot change roles -> 403
+    res_op = client.patch(
+        f"/auth/users/{viewer.id}/role",
+        json={"role": "operator"},
+        headers={"Authorization": f"Bearer {op_token}"},
+    )
+    assert res_op.status_code == 403
+
+    # Admin can change role -> 200 and AuditLog recorded
+    res_admin = client.patch(
+        f"/auth/users/{viewer.id}/role",
+        json={"role": "operator"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert res_admin.status_code == 200
+    assert res_admin.json()["role"] == "operator"
+
+    db_session.expire_all()
+    updated_viewer = db_session.query(User).filter(User.id == viewer.id).first()
+    assert updated_viewer.role == "operator"
+
+    audit = (
+        db_session.query(AuditLog)
+        .filter(
+            AuditLog.resource_id == viewer.id,
+            AuditLog.action == "role_change",
+        )
+        .first()
+    )
+    assert audit is not None
+    assert audit.user_id == admin.id
+    assert audit.details["old_role"] == "viewer"
+    assert audit.details["new_role"] == "operator"
