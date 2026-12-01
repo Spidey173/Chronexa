@@ -30,3 +30,16 @@ Evaluated on synthetic workplace memory suites (1,316 corpus units, `n=36` dev /
 | Temporal Future Leakage | 0.0% | 0.0% | 18.4% |
 | Action Schema Accuracy | 12 / 12 (100%) | 12 / 12 (100%) | N/A |
 
+## Known limitations and production path
+
+1. **Retrieval Storage & Point-in-Time Scaling:**
+   Chronexa currently uses SQLite (or single-node Postgres) for relational metadata and rebuilds an in-memory `BM25Index` per query over the visible corpus slice (`timestamp <= as_of`). This keeps the benchmark self-contained and fast for ~1,300 units, but does not scale to millions of live workplace records. **Production path:** migrate to PostgreSQL with `pgvector` + `tsvector` GIN indexes (or Qdrant/OpenSearch) and push `timestamp <= as_of` and `deleted_at` filtering into indexed SQL `WHERE` clauses.
+2. **Background Action Execution:**
+   `POST /actions/{id}/approve` enqueues `execute_proposal_background` via FastAPI `BackgroundTasks`, which runs in-process and is not durable across server restarts, crashes, or serverless timeouts. **Production path:** publish approved proposal IDs to a durable task queue (Celery + Redis, Temporal, or AWS SQS + worker) while keeping the `ActionExecution.idempotency_key` unique constraint to make worker retries safe.
+3. **Single-Tenant vs. Multi-Tenant Isolation:**
+   The retrieval corpus (`data/`) is currently loaded as a single shared workspace dataset without tenant/workspace partitioning. **Production path:** add `tenant_id` / `workspace_id` columns across all corpus, proposal, and audit tables, enforce tenant scoping in every SQL query and vector search filter, and isolate per-tenant OAuth tokens in a secrets manager.
+4. **Security & Concurrency Hardening:**
+   - **Registration & RBAC:** `POST /auth/register` ignores client-supplied `role` values and always creates `viewer` accounts; role promotions are gated behind `PATCH /auth/users/{user_id}/role` (`admin`-only) with an `AuditLog` entry.
+   - **Route Authorization:** `GET /actions/{id}` and `POST /actions/{id}/reject` require authentication and enforce owner-or-operator/admin checks; `/query`, `/api/search`, and `/api/action` require JWT Bearer auth by default (unauthenticated access is only allowed when `DEMO_MODE=true`, with a warning logged and a low-privilege demo viewer account).
+   - **Atomic Approval:** `POST /actions/{id}/approve` uses an atomic conditional `UPDATE ... WHERE status='proposed'` (`rowcount == 1`) plus a centralized state machine (`src/actions/state_machine.py`) and `ActionExecution` idempotency keys so concurrent approvals return `409 Conflict` and never double-execute.
+
