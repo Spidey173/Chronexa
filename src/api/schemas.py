@@ -66,7 +66,7 @@ class HealthResponse(BaseModel):
     mode: str = "live_local_engine"
     database: str = "connected"
     vector_store_count: int
-    corpus_size: int = 1316
+    corpus_size: int = 0
     offline: bool = False
     loopback_only: bool = True
     version: str = "2.0.0"

@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     CORS_ALLOWED_ORIGINS: Optional[str] = None
     FASTEMBED_CACHE_DIR: Optional[str] = None
 
+    # Retrieval Source Routing (metadata-driven)
+    ADJACENT_SEGMENT_SOURCE_TYPES: tuple[str, ...] = ("meeting",)
+    CALENDAR_SOURCE_TYPES: tuple[str, ...] = ("calendar",)
+
     # Auth & Security
     JWT_SECRET_KEY: str = "chronexa-insecure-dev-secret-key-change-in-prod"
     JWT_ALGORITHM: str = "HS256"

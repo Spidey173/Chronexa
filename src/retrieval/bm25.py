@@ -333,9 +333,13 @@ class BM25Index:
                 if dates:
                     cal_toks = [stem_word("calendar")] + [stem_word(d) for d in dates]
                     cal_hits = self.search_tokens(cal_toks)
+                    from src.core.config import settings
                     for rank, (cidx, _) in enumerate(cal_hits[:10], start=1):
                         cu = self.units[cidx]
-                        if "calendar" in cu.text.lower() or cu.id.startswith("CAL-"):
+                        if (
+                            "calendar" in cu.text.lower()
+                            or getattr(cu, "source_type", "unknown") in settings.CALENDAR_SOURCE_TYPES
+                        ):
                             rrf[cidx] += 1.5 / (RRF_K + rank)
 
         ranked_indices = sorted(rrf.keys(), key=lambda i: rrf[i], reverse=True)

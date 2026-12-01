@@ -93,9 +93,10 @@ class HybridRetriever:
         injected = []
         injected_per_rec = {}
 
-        # Meeting adjacent segments (limit 1 neighbor per meeting)
+        # Adjacent segments for configured multi-segment source types (limit 1 neighbor per record)
+        from src.core.config import settings
         for u, score in selected:
-            if "#" in u.id and u.id.rsplit("#", 1)[0].startswith("MTG-"):
+            if "#" in u.id and getattr(u, "source_type", "unknown") in settings.ADJACENT_SEGMENT_SOURCE_TYPES:
                 prefix, seg_str = u.id.rsplit("#", 1)
                 rec_injected = injected_per_rec.get(prefix, 0)
                 if rec_injected < 1:
@@ -225,11 +226,15 @@ class HybridRetriever:
         # Find calendar events and other records on those dates
         injected = []
         existing_ids = {u.id for u, _ in hop1_selected}
+        from src.core.config import settings
         for u in visible_units:
             if u.id in existing_ids:
                 continue
             u_date = u.time.strftime("%Y-%m-%d") if u.time else ""
-            is_calendar = u.id.startswith("CAL-") or "calendar" in u.text.lower()[:80]
+            is_calendar = (
+                getattr(u, "source_type", "unknown") in settings.CALENDAR_SOURCE_TYPES
+                or "calendar" in u.text.lower()[:80]
+            )
             text_has_date = any(d in u.text for d in dates_found)
             date_match = u_date in dates_found
 

@@ -22,6 +22,7 @@ class EngineState:
 
     def __init__(self, pre_warm: bool = True):
         raw_units, _, _ = _get_raw_records(DATA_DIR)
+        self.corpus_size = len(raw_units)
         self.retriever = HybridRetriever()
         if pre_warm and hasattr(self.retriever, "dense") and self.retriever.dense is not None:
             self.retriever.dense.warm_cache(raw_units)
