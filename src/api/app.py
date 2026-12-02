@@ -203,7 +203,7 @@ allowed_origins = [
     "http://127.0.0.1:8000",
     "http://127.0.0.1:8001",
 ]
-if getattr(settings, "CORS_ALLOWED_ORIGINS", None):
+if settings.CORS_ALLOWED_ORIGINS:
     extra = [o.strip() for o in settings.CORS_ALLOWED_ORIGINS.split(",") if o.strip()]
     allowed_origins.extend(extra)
 
