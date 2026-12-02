@@ -1,10 +1,12 @@
 """Database session and connection management."""
+from typing import Any, Dict, Generator
 from sqlalchemy import create_engine
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 from sqlalchemy.pool import StaticPool
 from src.core.config import settings
 
 db_url = settings.DATABASE_URL or "sqlite:///./chronexa.db"
+connect_args: Dict[str, Any] = {}
 
 if db_url.startswith("postgresql"):
     # PostgreSQL connection (e.g. Neon serverless / Render)
@@ -28,7 +30,6 @@ elif settings.DEMO_MODE or db_url == "sqlite:///:memory:":
         poolclass=StaticPool,
     )
 else:
-    connect_args = {}
     if db_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
 
@@ -42,7 +43,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
-def get_db():
+def get_db() -> Generator[Session, None, None]:
     """FastAPI dependency for obtaining a database session."""
     db = SessionLocal()
     try:

@@ -1,14 +1,17 @@
 """FastAPI route definitions for Chronexa: /query, /actions/propose, approve, reject, /health."""
 import logging
 import os
+import re
 import uuid
-from typing import Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, status
+from typing import Optional, Dict, Any, List
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, Response, status
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.core.config import settings
+from src.core.crypto import encrypt_oauth_tokens, decrypt_oauth_tokens
 from src.db.session import get_db, SessionLocal
 from src.db.models import User, ActionProposal, AuditLog, ActionExecution
 from src.api.schemas import (
@@ -96,13 +99,13 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
             db.rollback()
             return
 
-        # Fetch user credentials if available
+        # Fetch and decrypt user credentials if available
         user_creds = None
         user_id_for_audit = approver_id or proposal.user_id
         if proposal.user_id:
             user = db.query(User).filter(User.id == proposal.user_id).first()
             if user and user.oauth_tokens:
-                user_creds = user.oauth_tokens
+                user_creds = decrypt_oauth_tokens(user.oauth_tokens)
 
         executor = ActionExecutor()
         try:
@@ -113,6 +116,7 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
             exec_record.status = "executed"
             exec_record.result = results
         except Exception as e:
+            logger.exception("Action execution failed for proposal %s", proposal_id)
             if proposal.status == "approved":
                 proposal.status = "failed"
             proposal.execution_result = {"error": str(e)}
@@ -133,9 +137,9 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
         )
         db.add(audit)
         db.commit()
-    except Exception as e:
+    except Exception:
         db.rollback()
-        print(f"[execute_proposal_background] Error executing proposal {proposal_id}: {e}")
+        logger.exception("Unexpected error executing proposal %s", proposal_id)
     finally:
         db.close()
 
@@ -145,7 +149,19 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
 # ---------------------------------------------------------------------------
 @router.get("/health", response_model=HealthResponse, tags=["System"])
 @router.get("/api/health", response_model=HealthResponse, include_in_schema=False)
-def health_check(engine: EngineState = Depends(get_engine)):
+def health_check(
+    response: Response,
+    engine: EngineState = Depends(get_engine),
+    db: Session = Depends(get_db),
+):
+    db_status = "connected"
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        logger.warning("Database health check failed.", exc_info=True)
+        db_status = "disconnected"
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
     vec_count = 0
     if hasattr(engine.retriever, "dense") and engine.retriever.dense is not None:
         if hasattr(engine.retriever.dense, "vector_store") and engine.retriever.dense.vector_store is not None:
@@ -163,7 +179,7 @@ def health_check(engine: EngineState = Depends(get_engine)):
     # loopback_only was originally for local-only binding (127.0.0.1); on cloud/serverless it is False
     is_loopback = False if is_cloud else bool(getattr(settings, "LOOPBACK_ONLY", True))
     mode_str = "cloud_serverless" if is_cloud else "live_local_engine"
-    is_offline = bool(getattr(settings, "CHRONEXA_OFFLINE", False))
+    is_offline = settings.CHRONEXA_OFFLINE
 
     rate_limiter_mode = (
         "hybrid_postgres_memory"
@@ -172,9 +188,9 @@ def health_check(engine: EngineState = Depends(get_engine)):
     )
 
     return HealthResponse(
-        status="ok",
+        status="ok" if db_status == "connected" else "degraded",
         mode=mode_str,
-        database="connected",
+        database=db_status,
         vector_store_count=vec_count,
         corpus_size=engine.corpus_size,
         offline=is_offline,
@@ -308,9 +324,9 @@ def _propose_action_impl(
     # Cap demo sandbox database writes (max 100 proposals, max 200 audit logs) to prevent storage bloat.
     # Production enterprise deployments with persistent PostgreSQL retain a complete, append-only immutable audit trail.
     is_demo_sandbox = bool(
-        getattr(settings, "DEMO_MODE", False)
+        settings.DEMO_MODE
         or os.environ.get("VERCEL")
-        or getattr(settings, "CHRONEXA_OFFLINE", False)
+        or settings.CHRONEXA_OFFLINE
     )
     if is_demo_sandbox:
         try:
@@ -337,7 +353,10 @@ def _propose_action_impl(
                 old_audit_ids = [a.id for a in oldest_audits]
                 db.query(AuditLog).filter(AuditLog.id.in_(old_audit_ids)).delete(synchronize_session=False)
         except Exception:
-            pass
+            logger.warning(
+                "Demo sandbox auto-pruning failed; continuing without pruning.",
+                exc_info=True,
+            )
 
     proposal = ActionProposal(
         id=str(uuid.uuid4()),
@@ -517,16 +536,93 @@ def get_action_proposal(
 # ---------------------------------------------------------------------------
 # Auth / Token Endpoints
 # ---------------------------------------------------------------------------
+_EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
+
+ALLOWED_OAUTH_TOKEN_KEYS = {
+    "slack_token",
+    "slack_access_token",
+    "slack_credentials",
+    "gmail_token",
+    "gmail_access_token",
+    "gmail_credentials",
+    "calendar_token",
+    "calendar_access_token",
+    "calendar_credentials",
+    "access_token",
+    "token",
+}
+
+
+def _validate_email_address(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 254 or ".." in cleaned:
+        raise ValueError("Invalid email address format")
+    local_part = cleaned.split("@", 1)[0] if "@" in cleaned else ""
+    if not local_part or len(local_part) > 64 or not _EMAIL_PATTERN.match(cleaned):
+        raise ValueError("Invalid email address format")
+    return cleaned
+
+
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    role: Optional[str] = None  # Ignored on public registration; all new users start as viewer
-    oauth_tokens: Optional[Dict[str, Any]] = None
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=8, max_length=128)
+    role: Optional[str] = Field(default=None, max_length=32)  # Ignored on public registration; all new users start as viewer
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return _validate_email_address(v)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("Password must not be empty or whitespace")
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters long")
+        return v
+
+
+class OAuthTokensUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    oauth_tokens: Dict[str, Any] = Field(...)
+
+    @field_validator("oauth_tokens")
+    @classmethod
+    def validate_oauth_tokens(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if not v:
+            raise ValueError("oauth_tokens must contain at least one provider credential")
+        unknown = set(v.keys()) - ALLOWED_OAUTH_TOKEN_KEYS
+        if unknown:
+            raise ValueError(f"Unsupported OAuth credential keys: {sorted(unknown)}")
+        for key, val in v.items():
+            if isinstance(val, str):
+                if not val.strip() or len(val) > 8192:
+                    raise ValueError(f"Invalid credential value for '{key}'")
+            elif isinstance(val, dict):
+                if not val:
+                    raise ValueError(f"Invalid empty credential object for '{key}'")
+            else:
+                raise ValueError(f"Credential value for '{key}' must be a string or object")
+        return v
+
+
+class OAuthTokensStatusResponse(BaseModel):
+    user_id: str
+    linked_providers: List[str]
+    encrypted_at_rest: bool
 
 
 class TokenResponse(BaseModel):
@@ -537,7 +633,7 @@ class TokenResponse(BaseModel):
 
 
 class RoleUpdateRequest(BaseModel):
-    role: str
+    role: str = Field(..., min_length=1, max_length=32)
 
 
 class RoleUpdateResponse(BaseModel):
@@ -552,7 +648,8 @@ def register_user(req: RegisterRequest, db: Session = Depends(get_db)):
     if existing:
         raise HTTPException(status_code=400, detail=f"User with email '{req.email}' already exists")
 
-    # Always assign lowest-privilege 'viewer' role regardless of client-supplied 'role'
+    # Always assign lowest-privilege 'viewer' role regardless of client-supplied 'role'.
+    # OAuth credentials are never accepted during anonymous public registration.
     assigned_role = "viewer"
     hashed = get_password_hash(req.password)
     user = User(
@@ -560,7 +657,7 @@ def register_user(req: RegisterRequest, db: Session = Depends(get_db)):
         email=req.email,
         hashed_password=hashed,
         role=assigned_role,
-        oauth_tokens=req.oauth_tokens
+        oauth_tokens=None,
     )
     db.add(user)
     db.commit()
@@ -568,6 +665,81 @@ def register_user(req: RegisterRequest, db: Session = Depends(get_db)):
 
     token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
     return TokenResponse(access_token=token, token_type="bearer", role=user.role, user_id=user.id)
+
+
+@router.put("/auth/me/oauth-tokens", response_model=OAuthTokensStatusResponse, tags=["Auth"])
+def link_oauth_tokens(
+    req: OAuthTokensUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Authenticated endpoint for linking per-user OAuth credentials (encrypted at rest when configured)."""
+    is_prod = settings.ENVIRONMENT.strip().lower() == "production"
+    has_enc_key = bool(settings.OAUTH_ENCRYPTION_KEY and settings.OAUTH_ENCRYPTION_KEY.strip())
+    if is_prod and not has_enc_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="OAuth credential storage is unavailable: OAUTH_ENCRYPTION_KEY is not configured.",
+        )
+
+    stored_payload = (
+        encrypt_oauth_tokens(req.oauth_tokens)
+        if has_enc_key
+        else dict(req.oauth_tokens)
+    )
+    provider_keys = sorted(req.oauth_tokens.keys())
+
+    db_user = db.query(User).filter(User.id == current_user.id).first()
+    if not db_user:
+        raise HTTPException(status_code=404, detail="Authenticated user not found")
+
+    db_user.oauth_tokens = stored_payload
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="oauth_tokens_update",
+        resource_type="user",
+        resource_id=current_user.id,
+        details={
+            "linked_providers": provider_keys,
+            "encrypted_at_rest": has_enc_key,
+        },
+    )
+    db.add(audit)
+    db.commit()
+    logger.info("Updated OAuth credentials for user %s (keys=%s, encrypted=%s)", current_user.id, provider_keys, has_enc_key)
+    return OAuthTokensStatusResponse(
+        user_id=current_user.id,
+        linked_providers=provider_keys,
+        encrypted_at_rest=has_enc_key,
+    )
+
+
+@router.delete("/auth/me/oauth-tokens", response_model=OAuthTokensStatusResponse, tags=["Auth"])
+def revoke_oauth_tokens(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Authenticated endpoint for clearing stored per-user OAuth credentials."""
+    db_user = db.query(User).filter(User.id == current_user.id).first()
+    if not db_user:
+        raise HTTPException(status_code=404, detail="Authenticated user not found")
+
+    db_user.oauth_tokens = None
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="oauth_tokens_revoke",
+        resource_type="user",
+        resource_id=current_user.id,
+        details={"linked_providers": []},
+    )
+    db.add(audit)
+    db.commit()
+    logger.info("Revoked OAuth credentials for user %s", current_user.id)
+    return OAuthTokensStatusResponse(
+        user_id=current_user.id,
+        linked_providers=[],
+        encrypted_at_rest=False,
+    )
 
 
 @router.patch("/auth/users/{user_id}/role", response_model=RoleUpdateResponse, tags=["Auth"])

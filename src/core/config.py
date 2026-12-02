@@ -1,8 +1,25 @@
 """Global configuration and path management using Pydantic Settings."""
+import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_TRUTHY_BOOL_VALUES = {"1", "true", "t", "yes", "y", "on"}
+_FALSY_BOOL_VALUES = {"0", "false", "f", "no", "n", "off", ""}
+
+
+def parse_bool_env(value: Optional[str], default: bool = False) -> bool:
+    """Parse common boolean environment strings safely."""
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in _TRUTHY_BOOL_VALUES:
+        return True
+    if normalized in _FALSY_BOOL_VALUES:
+        return False
+    return default
 
 # Base paths
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -11,14 +28,15 @@ EVALS_DIR = ROOT_DIR / "evals"
 OUTPUTS_DIR = ROOT_DIR / "outputs"
 
 # Ensure output directory exists (fallback to /tmp on read-only serverless filesystems)
+_config_logger = logging.getLogger(__name__)
 try:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 except (OSError, PermissionError):
     OUTPUTS_DIR = Path("/tmp/outputs")
     try:
         OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
+    except OSError as exc:
+        _config_logger.warning("Could not create fallback outputs directory %s: %s", OUTPUTS_DIR, exc)
 
 
 class Settings(BaseSettings):
@@ -31,6 +49,7 @@ class Settings(BaseSettings):
     # Service & Database
     ENVIRONMENT: str = "development"
     DATABASE_URL: str = "sqlite:///./chronexa.db"
+    AUTO_CREATE_TABLES: bool = False
     DEMO_MODE: bool = False
     HOST: str = "127.0.0.1"
     PORT: int = 8000
@@ -48,9 +67,10 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "chronexa-insecure-dev-secret-key-change-in-prod"
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440  # 24 hours
+    OAUTH_ENCRYPTION_KEY: Optional[str] = None
 
     # Runtime Modes
-    CHRONEXA_OFFLINE: str = "0"
+    CHRONEXA_OFFLINE: bool = False
     INTEGRATION_MODE: str = "mock"  # "mock" or "live"
 
     # LLM Providers & Keys
@@ -75,9 +95,68 @@ class Settings(BaseSettings):
     CALENDAR_CREDENTIALS: Optional[str] = None
 
 
+DEFAULT_DEV_JWT_SECRET = "chronexa-insecure-dev-secret-key-change-in-prod"
+MIN_PRODUCTION_JWT_SECRET_LENGTH = 32
+_INSECURE_SECRET_MARKERS = (
+    "change",
+    "insecure",
+    "placeholder",
+    "default",
+    "replace_me",
+    "your_",
+)
+
+
+def validate_production_security(cfg: Optional[Settings] = None) -> None:
+    """Fail fast on startup if production configuration uses insecure secrets."""
+    active = cfg or settings
+    if (active.ENVIRONMENT or "").strip().lower() != "production":
+        return
+
+    secret = (active.JWT_SECRET_KEY or "").strip()
+    if not secret:
+        raise RuntimeError(
+            "Production startup blocked: JWT_SECRET_KEY must be set to a strong random secret "
+            f"(at least {MIN_PRODUCTION_JWT_SECRET_LENGTH} characters). "
+            'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+        )
+
+    if secret == DEFAULT_DEV_JWT_SECRET or any(
+        marker in secret.lower() for marker in _INSECURE_SECRET_MARKERS
+    ):
+        raise RuntimeError(
+            "Production startup blocked: JWT_SECRET_KEY uses an insecure default or placeholder value. "
+            "Provide a unique cryptographically random secret via the JWT_SECRET_KEY environment variable."
+        )
+
+    if len(secret) < MIN_PRODUCTION_JWT_SECRET_LENGTH:
+        raise RuntimeError(
+            "Production startup blocked: JWT_SECRET_KEY is too short "
+            f"(minimum {MIN_PRODUCTION_JWT_SECRET_LENGTH} characters required)."
+        )
+
+    if active.OAUTH_ENCRYPTION_KEY:
+        from cryptography.fernet import Fernet
+
+        try:
+            Fernet(active.OAUTH_ENCRYPTION_KEY.strip().encode("ascii"))
+        except Exception as exc:
+            raise RuntimeError(
+                "Production startup blocked: OAUTH_ENCRYPTION_KEY is not a valid Fernet key."
+            ) from exc
+
+
 @lru_cache()
 def get_settings() -> Settings:
     return Settings()
 
 
 settings = get_settings()
+
+
+def is_offline_mode() -> bool:
+    """Return True when offline mode is enabled via settings or runtime env override."""
+    env_val = os.environ.get("CHRONEXA_OFFLINE")
+    if env_val is not None:
+        return parse_bool_env(env_val, default=settings.CHRONEXA_OFFLINE)
+    return settings.CHRONEXA_OFFLINE

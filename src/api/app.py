@@ -1,4 +1,5 @@
 """FastAPI Application factory and lifespan configuration."""
+import logging
 import time
 from collections import defaultdict
 from typing import Dict, List
@@ -10,10 +11,12 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.core.config import settings, ROOT_DIR
+from src.core.config import settings, ROOT_DIR, validate_production_security
 from src.api.routes import router
 from src.api.deps import EngineState
 from src.db.session import engine, Base
+
+logger = logging.getLogger(__name__)
 
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 
@@ -69,8 +72,12 @@ def _is_rate_limited(client_ip: str, check_db: bool = True) -> bool:
             finally:
                 db.close()
         except Exception:
-            # Strictly fail open to Tier 1 in-memory limiter if Neon experiences latency or errors
-            pass
+            # Intentionally fail open to Tier 1 in-memory limiter if the DB is slow or unreachable
+            logger.warning(
+                "Persistent rate-limit DB check failed for client %s; falling back to in-memory limiter.",
+                client_ip,
+                exc_info=True,
+            )
 
     timestamps.append(now)
     _ip_request_timestamps[client_ip] = timestamps
@@ -95,13 +102,24 @@ def reset_rate_limits():
             finally:
                 db.close()
         except Exception:
-            pass
+            logger.warning("Failed to reset persistent rate-limit records in database.", exc_info=True)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize DB tables (for sqlite / test runs if migrations not run)
-    Base.metadata.create_all(bind=engine)
+    # Fail fast if production secrets or security settings are misconfigured
+    validate_production_security(settings)
+
+    # Alembic migrations are authoritative for schema management.
+    # Only allow automatic create_all() in non-production when explicitly enabled.
+    if settings.AUTO_CREATE_TABLES and settings.ENVIRONMENT.strip().lower() != "production":
+        logger.warning(
+            "AUTO_CREATE_TABLES=true in %s environment: calling Base.metadata.create_all(). "
+            "Use 'alembic upgrade head' for authoritative schema management.",
+            settings.ENVIRONMENT,
+        )
+        Base.metadata.create_all(bind=engine)
+
     # Pre-warm AI engines
     EngineState.get_instance(pre_warm=False)
     yield
@@ -193,7 +211,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -213,13 +231,28 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    first_err = exc.errors()[0] if exc.errors() else {"msg": "Validation error"}
+    errors = exc.errors()
+    first_err = errors[0] if errors else {"msg": "Validation error"}
     err_msg = f"{first_err.get('loc', ['parameter'])[-1]}: {first_err.get('msg', 'invalid')}"
+    safe_details = []
+    for err in errors:
+        loc = list(err.get("loc", []))
+        item = {
+            "type": err.get("type", "value_error"),
+            "loc": loc,
+            "msg": str(err.get("msg", "Validation error")),
+        }
+        # Never echo sensitive fields (passwords, tokens, secrets) back in validation errors
+        loc_lower = ".".join(str(p).lower() for p in loc)
+        if not any(s in loc_lower for s in ("password", "token", "secret", "credential")):
+            if "input" in err and isinstance(err["input"], (str, int, float, bool, type(None))):
+                item["input"] = err["input"]
+        safe_details.append(item)
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST,
         content={
             "error": err_msg,
-            "detail": exc.errors(),
+            "detail": safe_details,
             "status": "error"
         }
     )
@@ -268,3 +301,14 @@ def serve_app_js():
     if p.exists():
         return FileResponse(str(p), media_type="application/javascript")
     raise StarletteHTTPException(status_code=404, detail="app.js not found")
+
+
+@app.get("/js/{filename}", include_in_schema=False)
+def serve_frontend_module(filename: str):
+    if not filename.endswith(".js") or "/" in filename or "\\" in filename or ".." in filename:
+        raise StarletteHTTPException(status_code=404, detail="Module not found")
+    js_dir = (FRONTEND_DIR / "js").resolve()
+    target = (js_dir / filename).resolve()
+    if target.parent != js_dir or not target.exists():
+        raise StarletteHTTPException(status_code=404, detail=f"js/{filename} not found")
+    return FileResponse(str(target), media_type="application/javascript")

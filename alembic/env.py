@@ -21,8 +21,12 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Set DB URL dynamically from application settings
-raw_url = settings.DATABASE_URL
+# Set DB URL dynamically from explicit override, environment, or application settings
+configured_url = config.get_main_option("sqlalchemy.url")
+if configured_url and configured_url != "driver://user:pass@localhost/dbname":
+    raw_url = configured_url
+else:
+    raw_url = os.environ.get("DATABASE_URL") or settings.DATABASE_URL
 if raw_url.startswith("postgresql://"):
     raw_url = raw_url.replace("postgresql://", "postgresql+psycopg2://", 1)
 config.set_main_option("sqlalchemy.url", raw_url)
@@ -62,7 +66,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            render_as_batch=True if settings.DATABASE_URL.startswith("sqlite") else False,
+            render_as_batch=True if raw_url.startswith("sqlite") else False,
         )
 
         with context.begin_transaction():

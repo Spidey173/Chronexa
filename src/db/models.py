@@ -6,7 +6,7 @@ from sqlalchemy.orm import relationship
 from src.db.session import Base
 
 
-def utcnow():
+def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
