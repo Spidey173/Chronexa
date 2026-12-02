@@ -4,7 +4,8 @@ import hmac
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError
 from src.core.config import settings
 
 ROLE_HIERARCHY = {
@@ -47,8 +48,8 @@ def decode_access_token(token: str) -> Dict[str, Any]:
     try:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
         return payload
-    except JWTError as e:
-        raise ValueError(f"Invalid JWT token: {str(e)}")
+    except PyJWTError as e:
+        raise ValueError(f"Invalid JWT token: {str(e)}") from e
 
 
 def has_sufficient_role(user_role: str, required_role: str) -> bool:
