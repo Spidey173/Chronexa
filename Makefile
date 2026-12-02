@@ -12,7 +12,7 @@ test:
 lint:
 	ruff check src tests eval eval_harness api
 	ruff format --check src tests eval eval_harness api
-	mypy src/core src/api src/db src/actions/state_machine.py
+	mypy src/core src/api src/db src/actions/state_machine.py src/actions/adapters.py src/actions/schema.py
 
 format:
 	ruff format src tests eval eval_harness api
