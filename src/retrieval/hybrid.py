@@ -11,9 +11,12 @@ Combines:
 - Cross-encoder reranking for deep semantic relevance
 - Temporal date boosting via dateparser resolution
 """
+import logging
 import re
 from collections import defaultdict
 from typing import Any, List, Tuple, Optional
+
+logger = logging.getLogger(__name__)
 from eval_harness.records import Unit
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.dense import DenseRetriever
@@ -44,6 +47,7 @@ class HybridRetriever:
                 from src.retrieval.reranker import CrossEncoderReranker
                 self.reranker = CrossEncoderReranker(model_name=reranker_model)
             except Exception:
+                logger.warning("Cross-encoder reranker unavailable; continuing without reranking.", exc_info=True)
                 self.reranker = None
 
     def _rrf_fuse(
@@ -171,7 +175,7 @@ class HybridRetriever:
                         dt = datetime.strptime(clean_str, "%B %d %Y" if len(clean_str.split()[0]) > 3 else "%b %d %Y")
                         dates_found.add(dt.strftime("%Y-%m-%d"))
                 except Exception:
-                    pass
+                    logger.debug("Skipping unparseable full date expression '%s'", m.group(0))
 
             # 3. Shorter dates: "September 23" without year
             for m in re.finditer(
@@ -185,7 +189,7 @@ class HybridRetriever:
                         if dt:
                             dates_found.add(dt.strftime("%Y-%m-%d"))
                 except Exception:
-                    pass
+                    logger.debug("Skipping unparseable short date expression '%s'", m.group(0))
 
             # 4. Calendar structured time ranges
             for m in re.finditer(r"Time:\s*(\d{4}-\d{2}-\d{2})", u.text):
@@ -204,7 +208,7 @@ class HybridRetriever:
                         if dt:
                             dates_found.add(dt.strftime("%Y-%m-%d"))
                 except Exception:
-                    pass
+                    logger.debug("Skipping unparseable weekday date expression '%s'", m.group(1))
 
         # For travel queries: if we found multi-day event dates (e.g. offsite Sep 24-26),
         # also add the day before (likely travel day)
@@ -215,8 +219,8 @@ class HybridRetriever:
                     dt = datetime.strptime(d, "%Y-%m-%d")
                     prev_day = (dt - timedelta(days=1)).strftime("%Y-%m-%d")
                     extra_dates.add(prev_day)
-                except Exception:
-                    pass
+                except ValueError:
+                    logger.debug("Skipping invalid travel anchor date '%s'", d)
             dates_found.update(extra_dates)
 
         if not dates_found:
@@ -303,7 +307,7 @@ class HybridRetriever:
                         if u_date in resolved_dates or any(d in u.text for d in resolved_dates):
                             rrf_scores[uid] *= boost_factor
         except Exception:
-            pass
+            logger.warning("Temporal date boosting failed; continuing with base RRF scores.", exc_info=True)
 
         # Primary pool selection
         ranked_uids = sorted(rrf_scores.keys(), key=lambda uid: rrf_scores[uid], reverse=True)
@@ -345,7 +349,7 @@ class HybridRetriever:
                     reranked_sq = pool_sq[:15]
                 streams.append([(self._resolve_parent(u, unit_by_id), sc) for u, sc in reranked_sq])
         except Exception:
-            pass
+            logger.warning("Sub-query decomposition stream failed; continuing with primary stream.", exc_info=True)
 
         # 3. 2-hop retrieval stream
         try:
@@ -380,7 +384,7 @@ class HybridRetriever:
                     reranked_h2 = pool_h2[:15]
                 streams.append([(self._resolve_parent(u, unit_by_id), sc) for u, sc in reranked_h2])
         except Exception:
-            pass
+            logger.warning("2-hop retrieval stream failed; continuing with existing streams.", exc_info=True)
 
         # 4. Calendar hop stream
         calendar_injected = self._heuristic_calendar_hop(query, visible_units, reranked_main, unit_by_id)

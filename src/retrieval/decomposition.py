@@ -6,8 +6,11 @@
 - Includes a robust heuristic fallback if LLM client is unavailable or returns an error.
 """
 import json
+import logging
 import os
 import re
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 
@@ -16,6 +19,7 @@ try:
 except ImportError:
     dateparser = None
 from eval_harness.records import Unit
+from src.core.config import is_offline_mode
 from src.retrieval.temporal import DATE_INDICATORS
 
 def _get_cache_dir() -> Path:
@@ -28,7 +32,8 @@ def _get_cache_dir() -> Path:
         try:
             tmp_dir.mkdir(parents=True, exist_ok=True)
             return tmp_dir
-        except Exception:
+        except OSError as exc:
+            logger.warning("Could not create fallback decomposition cache dir %s: %s", tmp_dir, exc)
             return base
 
 
@@ -40,8 +45,8 @@ TWOHOP_CACHE_FILE = CACHE_DIR / "two_hop_decomposition.json"
 def _ensure_cache_dir():
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    except (OSError, PermissionError):
-        pass
+    except (OSError, PermissionError) as exc:
+        logger.debug("Could not ensure decomposition cache directory %s: %s", CACHE_DIR, exc)
 
 
 def _load_cache(cache_file: Path) -> Dict[str, Any]:
@@ -50,6 +55,7 @@ def _load_cache(cache_file: Path) -> Dict[str, Any]:
             with open(cache_file, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
+            logger.warning("Failed to read decomposition cache %s; ignoring cache.", cache_file, exc_info=True)
             return {}
     return {}
 
@@ -60,12 +66,12 @@ def _save_cache(cache_file: Path, cache: Dict[str, Any]):
         with open(cache_file, "w", encoding="utf-8") as f:
             json.dump(cache, f, indent=2)
     except Exception as e:
-        print(f"Warning: Failed to write cache {cache_file}: {e}")
+        logger.warning("Failed to write decomposition cache %s: %s", cache_file, e)
 
 
 def _call_repo_llm(prompt: str, system: str = "") -> Optional[str]:
     """Attempts to call available LLM client from the repository."""
-    if os.environ.get("CHRONEXA_OFFLINE") == "1":
+    if is_offline_mode():
         return None
     # 1. Try AnswerGenerator providers (OpenAI, Anthropic, Gemini, or authenticated Claude CLI)
     try:
@@ -86,7 +92,7 @@ def _call_repo_llm(prompt: str, system: str = "") -> Optional[str]:
             if out and not out.startswith("ERROR:") and "not logged in" not in out.lower():
                 return out
     except Exception:
-        pass
+        logger.warning("Repository LLM call failed during query decomposition; using heuristic fallback.", exc_info=True)
 
     return None
 
@@ -227,7 +233,7 @@ def _fallback_two_hop(query: str, as_of: str, hop1_hits: List[Tuple[Unit, float]
                     dt = datetime.strptime(clean_str, "%B %d %Y")
                     date_candidates.append(dt.strftime("%Y-%m-%d"))
             except Exception:
-                pass
+                logger.debug("Could not parse candidate date '%s' in 2-hop heuristic.", m.group(0))
         for m in re.finditer(r"\b(\d{4})-(\d{2})-(\d{2})\b", body):
             date_candidates.append(f"{m.group(1)}-{m.group(2)}-{m.group(3)}")
 

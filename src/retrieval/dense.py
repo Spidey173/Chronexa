@@ -8,7 +8,10 @@ Features:
 - Batch embedding and pre-warming
 """
 import hashlib
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 import numpy as np
@@ -71,7 +74,7 @@ class DenseRetriever:
                 self.model = TextEmbedding(model_name=model_name, cache_dir=fastembed_cache)
             except Exception as e:
                 self.model = None
-                print(f"[DenseRetriever] Warning: Could not initialize TextEmbedding ({e}). Falling back to cached embeddings.")
+                logger.warning("Could not initialize TextEmbedding (%s); falling back to cached embeddings.", e)
         else:
             self.model = None
 
@@ -96,7 +99,7 @@ class DenseRetriever:
                 if vec is not None:
                     self.embedding_cache[h] = vec
             self._build_matrix()
-            print(f"[DenseRetriever] Loaded {self.vector_store.count()} embeddings from persistent vector store")
+            logger.info("Loaded %d embeddings from persistent vector store", self.vector_store.count())
             return
 
         # 2. Check legacy cache file
@@ -111,9 +114,9 @@ class DenseRetriever:
                 # Populate and persist in vector store
                 self.vector_store.add(hashes, vectors)
                 self.vector_store.save()
-                print(f"[DenseRetriever] Loaded {len(hashes)} cached embeddings from {self.cache_file.name} into vector store")
+                logger.info("Loaded %d cached embeddings from %s into vector store", len(hashes), self.cache_file.name)
             except Exception as e:
-                print(f"[DenseRetriever] Warning: Failed to load disk cache ({e}), rebuilding.")
+                logger.warning("Failed to load disk cache (%s); rebuilding.", e)
 
     def _save_disk_cache(self):
         try:
@@ -125,7 +128,7 @@ class DenseRetriever:
             np.savez_compressed(self.cache_file, hashes=np.array(hashes), vectors=vectors)
             self._build_matrix()
         except Exception as e:
-            print(f"[DenseRetriever] Warning: Failed to save disk cache: {e}")
+            logger.warning("Failed to save disk cache: %s", e)
 
     def is_available(self) -> bool:
         """Returns True if the dense retriever has an active model or cached vectors."""
@@ -175,7 +178,7 @@ class DenseRetriever:
         unique_hashes = list(unique_map.keys())
         unique_texts = [unique_map[h] for h in unique_hashes]
 
-        print(f"[DenseRetriever] Embedding {len(unique_texts)} new texts with {self.model_name}...")
+        logger.info("Embedding %d new texts with %s", len(unique_texts), self.model_name)
         embeddings = list(self.model.embed(unique_texts, batch_size=64))
         new_vecs = []
         for h, emb in zip(unique_hashes, embeddings):
@@ -189,7 +192,7 @@ class DenseRetriever:
             self.vector_store.save()
 
         self._save_disk_cache()
-        print(f"[DenseRetriever] Successfully cached {len(unique_texts)} embeddings in FAISS vector store.")
+        logger.info("Cached %d embeddings in FAISS vector store", len(unique_texts))
 
     def search(self, query: str, units: List[Unit], top_k: int = 20) -> List[Tuple[Unit, float]]:
         """Rank visible units by cosine similarity against the query."""

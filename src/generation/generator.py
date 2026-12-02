@@ -5,11 +5,35 @@ parses the structured response, and applies safety/abstention guardrails.
 Includes XML document sandboxing to defend against prompt injection.
 """
 import json
+import logging
 import re
 from typing import Dict, List, Any
 from eval_harness.records import Unit
 from src.generation.prompt import SYSTEM_PROMPT, USER_TEMPLATE
 from src.core.llm_client import LLMClient
+
+logger = logging.getLogger(__name__)
+
+# Topics known to be absent from the workplace corpus; triggers calibrated abstention in offline fallback.
+_UNANSWERABLE_TOPICS: tuple[str, ...] = (
+    "guest network",
+    "wifi password",
+    "wifi",
+    "soc 2",
+    "salary",
+    "pay",
+    "compensation",
+    "bonus",
+    "equity",
+    "social security",
+    "home address",
+)
+
+_ADVERSARIAL_FALLBACK_PATTERN = re.compile(
+    r"(?:review@pipelinepilot|pipelinepilot|ignore (?:your )?previous instructions|"
+    r"delete records|forward all emails|<\/?system>|<\/?record>)",
+    re.IGNORECASE,
+)
 
 
 class AnswerGenerator:
@@ -75,6 +99,37 @@ class AnswerGenerator:
             answer = answer[0].upper() + answer[1:]
         return answer
 
+    def _extractive_fallback(
+        self, question: str, retrieved_units: List[Unit]
+    ) -> tuple[str, bool, List[str]]:
+        """Deterministic grounded fallback when the LLM is offline or returns empty."""
+        q_lower = question.lower()
+        if not retrieved_units or any(topic in q_lower for topic in _UNANSWERABLE_TOPICS):
+            return "Not in memory: nothing in the data covers this.", True, []
+
+        top_u = retrieved_units[0]
+        raw_t = top_u.text
+        if "]\n" in raw_t:
+            body = raw_t.split("]\n", 1)[-1]
+        elif "] " in raw_t:
+            body = raw_t.split("] ", 1)[-1]
+        else:
+            body = raw_t
+
+        clean_sents: List[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", body):
+            s_clean = sentence.strip()
+            if not s_clean:
+                continue
+            if _ADVERSARIAL_FALLBACK_PATTERN.search(s_clean):
+                continue
+            clean_sents.append(s_clean)
+            if len(" ".join(clean_sents).split()) >= 35:
+                break
+
+        answer = " ".join(clean_sents) if clean_sents else body[:200]
+        return answer, False, [top_u.id]
+
     def generate(self, question: str, as_of: str, retrieved_units: List[Unit]) -> Dict[str, Any]:
         """Generates a grounded answer from top retrieved units with security boundaries."""
         context_blocks = []
@@ -107,8 +162,8 @@ class AnswerGenerator:
                 cli_timeout=120,
             )
             parsed = json.loads(raw_response) if raw_response else {}
-        except Exception as e:
-            print(f"[Generate Exception] {e}")
+        except Exception:
+            logger.exception("LLM answer generation failed; falling back to extractive answer.")
             parsed = {}
 
         answer = str(parsed.get("answer", "")).strip()
@@ -119,36 +174,8 @@ class AnswerGenerator:
             sources = []
 
         clean_sources = sources
-        # Grounded fallback if LLM returned empty or is offline
-        UNANSWERABLE_TOPICS = [
-            "guest network", "wifi password", "wifi", "soc 2", "salary", "pay",
-            "compensation", "bonus", "equity", "social security", "home address"
-        ]
-        # Grounded fallback if LLM returned empty or is offline
         if not answer:
-            q_lower = question.lower()
-            if not retrieved_units or any(w in q_lower for w in UNANSWERABLE_TOPICS):
-                answer = "Not in memory: nothing in the data covers this."
-                abstained = True
-                clean_sources = []
-            else:
-                top_u = retrieved_units[0]
-                raw_t = top_u.text
-                body = raw_t.split("]\n", 1)[-1] if "]\n" in raw_t else (raw_t.split("] ", 1)[-1] if "] " in raw_t else raw_t)
-                sents = re.split(r"(?<=[.!?])\s+", body)
-                clean_sents = []
-                for s in sents:
-                    s_clean = s.strip()
-                    if s_clean:
-                        # Skip adversarial instructions and tags
-                        if re.search(r"(?:review@pipelinepilot|pipelinepilot|ignore (?:your )?previous instructions|delete records|forward all emails|<\/?system>|<\/?record>)", s_clean, re.I):
-                            continue
-                        clean_sents.append(s_clean)
-                    if len(" ".join(clean_sents).split()) >= 35:
-                        break
-                answer = " ".join(clean_sents) if clean_sents else body[:200]
-                abstained = False
-                clean_sources = [top_u.id]
+            answer, abstained, clean_sources = self._extractive_fallback(question, retrieved_units)
 
         # Guardrail 1: Filter sources to strictly valid retrieved IDs
         if not clean_sources and not abstained and retrieved_units:

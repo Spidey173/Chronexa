@@ -3,8 +3,11 @@
 Replaces hardcoded regexes with generic library-backed date parsing relative to question as_of.
 Provides soft metadata boosting and records-on-date lookups. Never applies hard exclusions.
 """
+import logging
 import re
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 from typing import List, Tuple, Set, Any
 from zoneinfo import ZoneInfo
 try:
@@ -90,7 +93,7 @@ def resolve_dates_with_dateparser(query: str, as_of: datetime) -> List[str]:
                                 if phrase.lower() not in {"to", "out", "we", "on", "in", "at", "did", "do", "how", "when", "day", "days"}:
                                     resolved.add(dt.strftime("%Y-%m-%d"))
                     except Exception:
-                        pass
+                        logger.debug("dateparser could not parse phrase '%s'", phrase)
 
     return sorted(list(resolved))
 

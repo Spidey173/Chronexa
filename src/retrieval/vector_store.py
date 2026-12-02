@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import logging
 from abc import ABC, abstractmethod
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 import numpy as np
@@ -109,9 +112,9 @@ class FaissVectorStore(VectorStoreRepository):
                 if len(hashes) == len(vectors) and len(hashes) > 0:
                     self.add(hashes, vectors)
                     self.save()
-                    print(f"[FaissVectorStore] Migrated {len(hashes)} legacy embeddings to persistent FAISS index at {self.index_path}")
+                    logger.info("Migrated %d legacy embeddings to persistent FAISS index at %s", len(hashes), self.index_path)
             except Exception as e:
-                print(f"[FaissVectorStore] Legacy migration skipped: {e}")
+                logger.warning("Legacy FAISS migration skipped: %s", e)
 
     def add(self, hashes: List[str], vectors: np.ndarray, metadata: Optional[List[Dict[str, Any]]] = None) -> None:
         if len(hashes) == 0:
@@ -199,7 +202,7 @@ class FaissVectorStore(VectorStoreRepository):
                 json.dump(meta, f)
         except (OSError, PermissionError) as e:
             # Safe read-only serverless fallback
-            print(f"[FaissVectorStore] Index is read-only ({e}); skipping save.")
+            logger.warning("FAISS index path is read-only (%s); skipping save.", e)
 
     def load(self, path: Optional[Path] = None) -> bool:
         idx_p = path or self.index_path
@@ -223,8 +226,8 @@ class FaissVectorStore(VectorStoreRepository):
                         try:
                             self._vectors_cache[h] = self.index.reconstruct(i)
                         except Exception:
-                            pass
+                            logger.debug("Could not reconstruct vector at index %d from FAISS store.", i)
             return True
         except Exception as e:
-            print(f"[FaissVectorStore] Could not load FAISS index from disk ({e})")
+            logger.warning("Could not load FAISS index from disk: %s", e)
             return False

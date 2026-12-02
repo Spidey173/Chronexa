@@ -6,8 +6,11 @@ Re-scores candidate passages from hybrid BM25 + dense search using deep cross-at
 - Output: top 8 reranked passages
 - Text Truncation: truncates passages exceeding 512 tokens (approx 2000 characters) to prevent OOM
 """
+import logging
 import time
 from typing import List, Tuple, Optional, Dict, Any
+
+logger = logging.getLogger(__name__)
 
 try:
     from fastembed.rerank.cross_encoder import TextCrossEncoder
@@ -52,7 +55,7 @@ class CrossEncoderReranker:
                 self.load_time_sec = time.time() - t0
             except Exception as e:
                 self.encoder = None
-                print(f"[CrossEncoderReranker] Warning: Could not initialize cross-encoder ({e}). Falling back to passthrough.")
+                logger.warning("Could not initialize cross-encoder (%s); falling back to passthrough.", e)
         
         self.truncation_count = 0
         self.total_candidates_processed = 0

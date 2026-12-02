@@ -100,96 +100,190 @@ def test_hypothesis_dateparser_edge_cases(noisy_text: str):
 
 
 # ===========================================================================
-# 2. Action State Machine (Hypothesis)
+# 2. Action State Machine (Hypothesis - Production Code)
 # ===========================================================================
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from hypothesis.stateful import RuleBasedStateMachine, rule, invariant
 
-class ActionProposalStateMachine:
-    """State machine model validating proposal lifecycle invariants:
+from src.actions.state_machine import (
+    ALLOWED_TRANSITIONS,
+    InvalidStateTransitionError,
+    validate_transition,
+    atomic_transition,
+)
+from src.db.models import Base, ActionProposal
 
-    - A proposal can NEVER execute without approval
-    - A proposal CANNOT be approved twice
-    - A rejected proposal can NEVER execute
-    """
+ALL_STATUSES = tuple(sorted(ALLOWED_TRANSITIONS.keys()))
+TERMINAL_STATUSES = tuple(s for s, targets in ALLOWED_TRANSITIONS.items() if not targets)
 
-    VALID_TRANSITIONS = {
-        "proposed": {"approved", "rejected"},
-        "approved": {"executed", "failed"},
-        "rejected": set(),    # Terminal state
-        "executed": set(),    # Terminal state
-        "failed": set(),      # Terminal state
-    }
 
-    def __init__(self, proposal_id: str = "prop-1"):
-        self.id = proposal_id
-        self.status = "proposed"
-        self.approved_count = 0
-        self.executed_count = 0
+@settings(max_examples=60, deadline=None)
+@given(
+    current=st.sampled_from(ALL_STATUSES),
+    target=st.sampled_from(ALL_STATUSES),
+)
+def test_hypothesis_production_validate_transition_matches_allowed_table(current: str, target: str):
+    """Property: validate_transition accepts iff target is in production ALLOWED_TRANSITIONS[current]."""
+    if target in ALLOWED_TRANSITIONS[current]:
+        validate_transition(current, target)
+    else:
+        with pytest.raises(InvalidStateTransitionError):
+            validate_transition(current, target)
 
-    def approve(self) -> None:
-        if self.status != "proposed":
-            raise ValueError(f"Cannot approve proposal in status '{self.status}'")
-        self.status = "approved"
-        self.approved_count += 1
 
-    def reject(self) -> None:
-        if self.status != "proposed":
-            raise ValueError(f"Cannot reject proposal in status '{self.status}'")
-        self.status = "rejected"
+@settings(max_examples=30, deadline=None)
+@given(
+    terminal=st.sampled_from(TERMINAL_STATUSES),
+    target=st.sampled_from(ALL_STATUSES),
+)
+def test_hypothesis_terminal_states_reject_all_transitions(terminal: str, target: str):
+    """Property: Terminal states (rejected, executed, failed) never permit any outgoing transition."""
+    with pytest.raises(InvalidStateTransitionError):
+        validate_transition(terminal, target)
 
-    def execute(self) -> None:
-        if self.status != "approved":
-            raise ValueError(f"Cannot execute proposal in status '{self.status}'. Must be 'approved'.")
-        self.status = "executed"
-        self.executed_count += 1
+
+def _create_isolated_session():
+    eng = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=eng)
+    return sessionmaker(bind=eng)(), eng
 
 
 @settings(max_examples=50, deadline=None)
-@given(operations=st.lists(st.sampled_from(["approve", "reject", "execute"]), min_size=1, max_size=10))
-def test_hypothesis_action_state_machine_invariants(operations: List[str]):
-    """Property: Verified state machine enforces all three security invariants across random operation traces."""
-    sm = ActionProposalStateMachine()
+@given(
+    operations=st.lists(
+        st.sampled_from(["approved", "rejected", "executed", "failed", "proposed"]),
+        min_size=1,
+        max_size=10,
+    )
+)
+def test_hypothesis_production_atomic_transition_invariants(operations: List[str]):
+    """Property: Production atomic_transition enforces lifecycle invariants against an isolated SQLite DB."""
+    db, eng = _create_isolated_session()
+    try:
+        proposal = ActionProposal(
+            id="prop-hyp-1",
+            user_id=None,
+            command="Open Figma",
+            as_of="2026-09-18T18:00:00-07:00",
+            status="proposed",
+            payload=[{"type": "app.open", "args": {"app": "Figma"}}],
+        )
+        db.add(proposal)
+        db.commit()
 
-    for op in operations:
-        prev_status = sm.status
+        approved_count = 0
+        executed_count = 0
 
-        if op == "approve":
-            if prev_status == "proposed":
-                sm.approve()
-                assert sm.status == "approved"
-                assert sm.approved_count == 1
+        for target in operations:
+            db.expire_all()
+            current_row = db.query(ActionProposal).filter(ActionProposal.id == "prop-hyp-1").first()
+            assert current_row is not None
+            prev_status = current_row.status
+
+            if target in ALLOWED_TRANSITIONS[prev_status]:
+                won = atomic_transition(db, "prop-hyp-1", prev_status, target)
+                db.commit()
+                assert won is True
+                if target == "approved":
+                    approved_count += 1
+                elif target == "executed":
+                    executed_count += 1
+
+                db.expire_all()
+                updated = db.query(ActionProposal).filter(ActionProposal.id == "prop-hyp-1").first()
+                assert updated is not None
+                assert updated.status == target
+
+                # Stale expected_current must never win a second transition
+                stale_won = atomic_transition(db, "prop-hyp-1", prev_status, target)
+                assert stale_won is False
             else:
-                # Invariant: can't be approved twice or approved from rejected/executed
-                with pytest.raises(ValueError):
-                    sm.approve()
-                assert sm.status == prev_status
+                with pytest.raises(InvalidStateTransitionError):
+                    atomic_transition(db, "prop-hyp-1", prev_status, target)
+                db.expire_all()
+                unchanged = db.query(ActionProposal).filter(ActionProposal.id == "prop-hyp-1").first()
+                assert unchanged is not None
+                assert unchanged.status == prev_status
 
-        elif op == "reject":
-            if prev_status == "proposed":
-                sm.reject()
-                assert sm.status == "rejected"
-            else:
-                with pytest.raises(ValueError):
-                    sm.reject()
-                assert sm.status == prev_status
+            # Security invariants verified against production DB state
+            db.expire_all()
+            final_row = db.query(ActionProposal).filter(ActionProposal.id == "prop-hyp-1").first()
+            assert final_row is not None
+            if executed_count > 0:
+                assert approved_count == 1
+            assert approved_count <= 1
+            if final_row.status == "rejected":
+                assert executed_count == 0
+    finally:
+        db.close()
+        eng.dispose()
 
-        elif op == "execute":
-            if prev_status == "approved":
-                sm.execute()
-                assert sm.status == "executed"
-                assert sm.executed_count == 1
-            else:
-                # Invariant: a proposal can never execute without approval, rejected can never execute
-                with pytest.raises(ValueError):
-                    sm.execute()
-                assert sm.status == prev_status
 
-        # Global Invariant 1: Execution requires prior approval
-        if sm.executed_count > 0:
-            assert sm.approved_count == 1
+class ProductionProposalStatefulMachine(RuleBasedStateMachine):
+    """Stateful Hypothesis test driving production atomic_transition on SQLite."""
 
-        # Global Invariant 2: Cannot be approved more than once
-        assert sm.approved_count <= 1
+    def __init__(self):
+        super().__init__()
+        self.db, self.eng = _create_isolated_session()
+        self.proposal_id = "prop-stateful-1"
+        self.db.add(
+            ActionProposal(
+                id=self.proposal_id,
+                user_id=None,
+                command="Open Calendar",
+                as_of="2026-09-18T18:00:00-07:00",
+                status="proposed",
+                payload=[{"type": "app.open", "args": {"app": "Calendar"}}],
+            )
+        )
+        self.db.commit()
+        self.approved_count = 0
+        self.executed_count = 0
 
-        # Global Invariant 3: If rejected, execution count is strictly 0
-        if sm.status == "rejected":
-            assert sm.executed_count == 0
+    def _current_status(self) -> str:
+        self.db.expire_all()
+        row = self.db.query(ActionProposal).filter(ActionProposal.id == self.proposal_id).first()
+        assert row is not None
+        return row.status
+
+    @rule(next_status=st.sampled_from(["approved", "rejected", "executed", "failed"]))
+    def attempt_transition(self, next_status: str):
+        prev = self._current_status()
+        if next_status in ALLOWED_TRANSITIONS[prev]:
+            won = atomic_transition(self.db, self.proposal_id, prev, next_status)
+            self.db.commit()
+            assert won is True
+            if next_status == "approved":
+                self.approved_count += 1
+            elif next_status == "executed":
+                self.executed_count += 1
+            assert self._current_status() == next_status
+        else:
+            with pytest.raises(InvalidStateTransitionError):
+                atomic_transition(self.db, self.proposal_id, prev, next_status)
+            assert self._current_status() == prev
+
+    @invariant()
+    def check_lifecycle_invariants(self):
+        status = self._current_status()
+        assert status in ALLOWED_TRANSITIONS
+        assert self.approved_count <= 1
+        assert self.executed_count <= 1
+        if self.executed_count > 0:
+            assert self.approved_count == 1
+        if status == "rejected":
+            assert self.executed_count == 0
+
+    def teardown(self):
+        self.db.close()
+        self.eng.dispose()
+
+
+TestProductionProposalStateMachine = ProductionProposalStatefulMachine.TestCase
+TestProductionProposalStateMachine.settings = settings(max_examples=30, stateful_step_count=10, deadline=None)
