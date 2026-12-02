@@ -1,4 +1,5 @@
 """Centralized state machine for ActionProposal status transitions."""
+
 from typing import Dict, Set
 from sqlalchemy.orm import Session
 from src.db.models import ActionProposal, utcnow

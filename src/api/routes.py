@@ -1,4 +1,5 @@
 """FastAPI route definitions for Chronexa: /query, /actions/propose, approve, reject, /health."""
+
 import logging
 import os
 import re
@@ -15,15 +16,20 @@ from src.core.crypto import encrypt_oauth_tokens, decrypt_oauth_tokens
 from src.db.session import get_db, SessionLocal
 from src.db.models import User, ActionProposal, AuditLog, ActionExecution
 from src.api.schemas import (
-    QueryRequest, QueryResponse,
-    ActionProposeRequest, ActionProposalResponse,
-    ActionApproveResponse, ActionRejectResponse,
-    HealthResponse
+    QueryRequest,
+    QueryResponse,
+    ActionProposeRequest,
+    ActionProposalResponse,
+    ActionApproveResponse,
+    ActionRejectResponse,
+    HealthResponse,
 )
 from src.api.deps import (
-    get_engine, EngineState,
-    get_current_user, get_optional_current_user,
-    require_role
+    get_engine,
+    EngineState,
+    get_current_user,
+    get_optional_current_user,
+    require_role,
 )
 from src.actions.schema import ActionValidationError
 from src.actions.executor import ActionExecutor
@@ -34,7 +40,12 @@ from src.actions.state_machine import (
 )
 from src.pipeline import search_single
 from src.retrieval.temporal import parse_iso_datetime
-from src.core.auth import create_access_token, get_password_hash, verify_password, has_sufficient_role
+from src.core.auth import (
+    create_access_token,
+    get_password_hash,
+    verify_password,
+    has_sufficient_role,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -132,8 +143,8 @@ def execute_proposal_background(proposal_id: str, approver_id: Optional[str] = N
             details={
                 "status": proposal.status,
                 "idempotency_key": idempotency_key,
-                "result": proposal.execution_result
-            }
+                "result": proposal.execution_result,
+            },
         )
         db.add(audit)
         db.commit()
@@ -164,7 +175,10 @@ def health_check(
 
     vec_count = 0
     if hasattr(engine.retriever, "dense") and engine.retriever.dense is not None:
-        if hasattr(engine.retriever.dense, "vector_store") and engine.retriever.dense.vector_store is not None:
+        if (
+            hasattr(engine.retriever.dense, "vector_store")
+            and engine.retriever.dense.vector_store is not None
+        ):
             vec_count = engine.retriever.dense.vector_store.count()
         elif hasattr(engine.retriever.dense, "embedding_cache"):
             vec_count = len(engine.retriever.dense.embedding_cache)
@@ -196,7 +210,7 @@ def health_check(
         offline=is_offline,
         loopback_only=is_loopback,
         version="2.0.0",
-        rate_limiter=rate_limiter_mode
+        rate_limiter=rate_limiter_mode,
     )
 
 
@@ -208,14 +222,16 @@ def health_check(
 def search_query(
     req: QueryRequest,
     engine: EngineState = Depends(get_engine),
-    current_user: Optional[User] = Depends(get_optional_current_user)
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     _require_demo_or_401(current_user, "/query")
     if not req.query or not req.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty and must be a string")
 
     if len(req.query) > 2000:
-        raise HTTPException(status_code=400, detail="Query exceeds maximum allowed length of 2000 characters")
+        raise HTTPException(
+            status_code=400, detail="Query exceeds maximum allowed length of 2000 characters"
+        )
 
     try:
         parse_iso_datetime(req.as_of)
@@ -223,10 +239,15 @@ def search_query(
         raise HTTPException(status_code=400, detail=f"Invalid as_of timestamp: {str(e)}")
 
     if req.mode not in ("hybrid", "bm25"):
-        raise HTTPException(status_code=400, detail=f"Invalid mode '{req.mode}': must be one of ['bm25', 'hybrid']")
+        raise HTTPException(
+            status_code=400, detail=f"Invalid mode '{req.mode}': must be one of ['bm25', 'hybrid']"
+        )
 
     if not (1 <= req.top_k <= 50):
-        raise HTTPException(status_code=400, detail=f"Invalid top_k '{req.top_k}': must be an integer between 1 and 50")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid top_k '{req.top_k}': must be an integer between 1 and 50",
+        )
 
     res = search_single(
         query=req.query,
@@ -236,22 +257,24 @@ def search_query(
         generate_answer=True,
         retriever=engine.retriever,
         generator=engine.generator,
-        rerank=req.rerank
+        rerank=req.rerank,
     )
 
     formatted_results = []
     for r in res["results"]:
-        formatted_results.append({
-            "unit_id": r["id"],
-            "id": r["id"],
-            "channel": r.get("record", ""),
-            "record": r.get("record", ""),
-            "sender": r.get("speaker", ""),
-            "speaker": r.get("speaker", ""),
-            "time": r["time"],
-            "text": r["text"],
-            "score": round(float(r["score"]), 4)
-        })
+        formatted_results.append(
+            {
+                "unit_id": r["id"],
+                "id": r["id"],
+                "channel": r.get("record", ""),
+                "record": r.get("record", ""),
+                "sender": r.get("speaker", ""),
+                "speaker": r.get("speaker", ""),
+                "time": r["time"],
+                "text": r["text"],
+                "score": round(float(r["score"]), 4),
+            }
+        )
 
     return QueryResponse(
         query=res["query"],
@@ -261,7 +284,7 @@ def search_query(
         results=formatted_results,
         sources=res.get("sources", []),
         count=len(formatted_results),
-        status="success"
+        status="success",
     )
 
 
@@ -274,7 +297,7 @@ def search_query_get(
     top_k: int = Query(10, ge=1, le=50),
     rerank: bool = Query(False, description="Enable heavy cross-encoder reranking"),
     engine: EngineState = Depends(get_engine),
-    current_user: Optional[User] = Depends(get_optional_current_user)
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     req = QueryRequest(query=q, as_of=as_of, mode=mode, top_k=top_k, rerank=rerank)
     return search_query(req, engine, current_user)
@@ -301,13 +324,13 @@ def _proposal_to_response(
 
 
 def _propose_action_impl(
-    req: ActionProposeRequest,
-    db: Session,
-    engine: EngineState,
-    current_user: User
+    req: ActionProposeRequest, db: Session, engine: EngineState, current_user: User
 ) -> ActionProposalResponse:
     if not req.command or not req.command.strip():
-        raise HTTPException(status_code=400, detail="Missing or invalid 'command' parameter (must be non-empty string)")
+        raise HTTPException(
+            status_code=400,
+            detail="Missing or invalid 'command' parameter (must be non-empty string)",
+        )
 
     try:
         parse_iso_datetime(req.as_of)
@@ -324,9 +347,7 @@ def _propose_action_impl(
     # Cap demo sandbox database writes (max 100 proposals, max 200 audit logs) to prevent storage bloat.
     # Production enterprise deployments with persistent PostgreSQL retain a complete, append-only immutable audit trail.
     is_demo_sandbox = bool(
-        settings.DEMO_MODE
-        or os.environ.get("VERCEL")
-        or settings.CHRONEXA_OFFLINE
+        settings.DEMO_MODE or os.environ.get("VERCEL") or settings.CHRONEXA_OFFLINE
     )
     if is_demo_sandbox:
         try:
@@ -339,8 +360,12 @@ def _propose_action_impl(
                     .all()
                 )
                 old_ids = [p.id for p in oldest_props]
-                db.query(AuditLog).filter(AuditLog.resource_id.in_(old_ids)).delete(synchronize_session=False)
-                db.query(ActionProposal).filter(ActionProposal.id.in_(old_ids)).delete(synchronize_session=False)
+                db.query(AuditLog).filter(AuditLog.resource_id.in_(old_ids)).delete(
+                    synchronize_session=False
+                )
+                db.query(ActionProposal).filter(ActionProposal.id.in_(old_ids)).delete(
+                    synchronize_session=False
+                )
 
             audit_count = db.query(AuditLog).count()
             if audit_count >= 200:
@@ -351,7 +376,9 @@ def _propose_action_impl(
                     .all()
                 )
                 old_audit_ids = [a.id for a in oldest_audits]
-                db.query(AuditLog).filter(AuditLog.id.in_(old_audit_ids)).delete(synchronize_session=False)
+                db.query(AuditLog).filter(AuditLog.id.in_(old_audit_ids)).delete(
+                    synchronize_session=False
+                )
         except Exception:
             logger.warning(
                 "Demo sandbox auto-pruning failed; continuing without pruning.",
@@ -364,7 +391,7 @@ def _propose_action_impl(
         command=req.command,
         as_of=req.as_of,
         status="proposed",
-        payload=actions
+        payload=actions,
     )
     db.add(proposal)
 
@@ -374,7 +401,7 @@ def _propose_action_impl(
         action="propose",
         resource_type="action_proposal",
         resource_id=proposal.id,
-        details={"command": req.command, "actions_count": len(actions)}
+        details={"command": req.command, "actions_count": len(actions)},
     )
     db.add(audit)
     db.commit()
@@ -388,7 +415,7 @@ def propose_action(
     req: ActionProposeRequest,
     db: Session = Depends(get_db),
     engine: EngineState = Depends(get_engine),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Enforces JWT Bearer token authentication with user identity on every request."""
     return _propose_action_impl(req, db, engine, current_user)
@@ -399,7 +426,7 @@ def api_action_compat(
     req: ActionProposeRequest,
     db: Session = Depends(get_db),
     engine: EngineState = Depends(get_engine),
-    current_user: Optional[User] = Depends(get_optional_current_user)
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """Legacy compatibility route for frontend; requires auth unless DEMO_MODE=true."""
     user = _require_demo_or_401(current_user, "/api/action")
@@ -411,12 +438,14 @@ def api_action_compat(
 # ---------------------------------------------------------------------------
 # Approve & Reject Endpoints (RBAC Enforced)
 # ---------------------------------------------------------------------------
-@router.post("/actions/{proposal_id}/approve", response_model=ActionApproveResponse, tags=["Actions"])
+@router.post(
+    "/actions/{proposal_id}/approve", response_model=ActionApproveResponse, tags=["Actions"]
+)
 def approve_action(
     proposal_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("operator"))
+    current_user: User = Depends(require_role("operator")),
 ):
     """Only operator+ can approve actions; atomic transition prevents double-execution."""
     # Atomic conditional UPDATE: only one concurrent caller can transition proposed -> approved
@@ -425,7 +454,9 @@ def approve_action(
         db.rollback()
         proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
         if not proposal:
-            raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
+            raise HTTPException(
+                status_code=404, detail=f"Action proposal '{proposal_id}' not found"
+            )
         if proposal.status in ("approved", "executed"):
             raise HTTPException(
                 status_code=409,
@@ -436,7 +467,9 @@ def approve_action(
                 status_code=400,
                 detail=f"Invalid state: rejected proposal '{proposal_id}' cannot be approved or executed",
             )
-        raise HTTPException(status_code=400, detail=f"Invalid proposal state '{proposal.status}' for approval")
+        raise HTTPException(
+            status_code=400, detail=f"Invalid proposal state '{proposal.status}' for approval"
+        )
 
     proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
 
@@ -446,7 +479,7 @@ def approve_action(
         action="approve",
         resource_type="action_proposal",
         resource_id=proposal_id,
-        details={"command": proposal.command if proposal else ""}
+        details={"command": proposal.command if proposal else ""},
     )
     db.add(audit)
     db.commit()
@@ -457,15 +490,13 @@ def approve_action(
     return ActionApproveResponse(
         id=proposal_id,
         status="approved",
-        message="Action proposal approved successfully. Execution enqueued in background."
+        message="Action proposal approved successfully. Execution enqueued in background.",
     )
 
 
 @router.post("/actions/{proposal_id}/reject", response_model=ActionRejectResponse, tags=["Actions"])
 def reject_action(
-    proposal_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    proposal_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
     """Rejects proposal (owner, operator, or admin only) and writes to audit_log with user id."""
     proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
@@ -484,15 +515,21 @@ def reject_action(
         validate_transition(proposal.status, "rejected")
     except InvalidStateTransitionError:
         if proposal.status == "executed":
-            raise HTTPException(status_code=400, detail="Cannot reject an already executed proposal")
+            raise HTTPException(
+                status_code=400, detail="Cannot reject an already executed proposal"
+            )
         if proposal.status == "rejected":
             raise HTTPException(status_code=400, detail="Proposal is already rejected")
-        raise HTTPException(status_code=400, detail=f"Cannot reject proposal in state '{proposal.status}'")
+        raise HTTPException(
+            status_code=400, detail=f"Cannot reject proposal in state '{proposal.status}'"
+        )
 
     won = atomic_transition(db, proposal_id, "proposed", "rejected")
     if not won:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Proposal state changed concurrently; cannot reject")
+        raise HTTPException(
+            status_code=409, detail="Proposal state changed concurrently; cannot reject"
+        )
 
     # Write rejection to audit log with user id
     audit = AuditLog(
@@ -500,23 +537,19 @@ def reject_action(
         action="reject",
         resource_type="action_proposal",
         resource_id=proposal.id,
-        details={"command": proposal.command}
+        details={"command": proposal.command},
     )
     db.add(audit)
     db.commit()
 
     return ActionRejectResponse(
-        id=proposal.id,
-        status="rejected",
-        message="Action proposal rejected successfully."
+        id=proposal.id, status="rejected", message="Action proposal rejected successfully."
     )
 
 
 @router.get("/actions/{proposal_id}", response_model=ActionProposalResponse, tags=["Actions"])
 def get_action_proposal(
-    proposal_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    proposal_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
     proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
     if not proposal:
@@ -577,7 +610,9 @@ class RegisterRequest(BaseModel):
 
     email: str = Field(..., min_length=3, max_length=254)
     password: str = Field(..., min_length=8, max_length=128)
-    role: Optional[str] = Field(default=None, max_length=32)  # Ignored on public registration; all new users start as viewer
+    role: Optional[str] = Field(
+        default=None, max_length=32
+    )  # Ignored on public registration; all new users start as viewer
 
     @field_validator("email")
     @classmethod
@@ -683,9 +718,7 @@ def link_oauth_tokens(
         )
 
     stored_payload = (
-        encrypt_oauth_tokens(req.oauth_tokens)
-        if has_enc_key
-        else dict(req.oauth_tokens)
+        encrypt_oauth_tokens(req.oauth_tokens) if has_enc_key else dict(req.oauth_tokens)
     )
     provider_keys = sorted(req.oauth_tokens.keys())
 
@@ -706,7 +739,12 @@ def link_oauth_tokens(
     )
     db.add(audit)
     db.commit()
-    logger.info("Updated OAuth credentials for user %s (keys=%s, encrypted=%s)", current_user.id, provider_keys, has_enc_key)
+    logger.info(
+        "Updated OAuth credentials for user %s (keys=%s, encrypted=%s)",
+        current_user.id,
+        provider_keys,
+        has_enc_key,
+    )
     return OAuthTokensStatusResponse(
         user_id=current_user.id,
         linked_providers=provider_keys,
@@ -751,7 +789,9 @@ def update_user_role(
 ):
     """Admin-only endpoint to change a user's role, recording an AuditLog entry."""
     if req.role not in ("viewer", "operator", "admin"):
-        raise HTTPException(status_code=400, detail="Invalid role: must be viewer, operator, or admin")
+        raise HTTPException(
+            status_code=400, detail="Invalid role: must be viewer, operator, or admin"
+        )
 
     target_user = db.query(User).filter(User.id == user_id).first()
     if not target_user:
@@ -774,13 +814,19 @@ def update_user_role(
     db.commit()
     db.refresh(target_user)
 
-    return RoleUpdateResponse(user_id=target_user.id, email=target_user.email, role=target_user.role)
+    return RoleUpdateResponse(
+        user_id=target_user.id, email=target_user.email, role=target_user.role
+    )
 
 
 @router.post("/auth/token", response_model=TokenResponse, tags=["Auth"])
 def login_for_access_token(req: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == req.email).first()
-    if not user or not user.hashed_password or not verify_password(req.password, user.hashed_password):
+    if (
+        not user
+        or not user.hashed_password
+        or not verify_password(req.password, user.hashed_password)
+    ):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})

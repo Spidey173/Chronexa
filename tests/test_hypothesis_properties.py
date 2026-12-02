@@ -1,4 +1,5 @@
 """Property-based tests with Hypothesis for temporal boundaries and action state machine."""
+
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import re
@@ -74,7 +75,9 @@ def test_hypothesis_temporal_boundary_inclusive_exclusive_edges():
     # 1. Exact timestamp must be INCLUSIVE
     units_exact = get_visible_units(exact_time, data_dir=DATA_DIR)
     exact_ids = {u.id for u in units_exact}
-    assert sample_unit.id in exact_ids, f"Unit {sample_unit.id} was excluded at exact timestamp (inclusive failure)"
+    assert sample_unit.id in exact_ids, (
+        f"Unit {sample_unit.id} was excluded at exact timestamp (inclusive failure)"
+    )
 
     # 2. Timestamp minus 1 microsecond must be EXCLUSIVE (if no earlier version exists)
     exclusive_time = exact_time - timedelta(microseconds=1)
@@ -207,7 +210,9 @@ def test_hypothesis_production_atomic_transition_invariants(operations: List[str
                 with pytest.raises(InvalidStateTransitionError):
                     atomic_transition(db, "prop-hyp-1", prev_status, target)
                 db.expire_all()
-                unchanged = db.query(ActionProposal).filter(ActionProposal.id == "prop-hyp-1").first()
+                unchanged = (
+                    db.query(ActionProposal).filter(ActionProposal.id == "prop-hyp-1").first()
+                )
                 assert unchanged is not None
                 assert unchanged.status == prev_status
 
@@ -286,4 +291,6 @@ class ProductionProposalStatefulMachine(RuleBasedStateMachine):
 
 
 TestProductionProposalStateMachine = ProductionProposalStatefulMachine.TestCase
-TestProductionProposalStateMachine.settings = settings(max_examples=30, stateful_step_count=10, deadline=None)
+TestProductionProposalStateMachine.settings = settings(
+    max_examples=30, stateful_step_count=10, deadline=None
+)

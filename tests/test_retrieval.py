@@ -1,5 +1,5 @@
-"""Tests for BM25, hybrid retrieval, and zero future leakage during search using pytest.
-"""
+"""Tests for BM25, hybrid retrieval, and zero future leakage during search using pytest."""
+
 from datetime import datetime
 import pytest
 from src.retrieval.bm25 import BM25Index
@@ -60,7 +60,9 @@ def test_fastembed_missing_dense_fallback_to_bm25():
         dense.embedding_cache = {}
 
         assert dense.is_available() is False
-        u = Unit(id="U1", text="Route Planner launch update", time=datetime(2026, 9, 18), record="R1")
+        u = Unit(
+            id="U1", text="Route Planner launch update", time=datetime(2026, 9, 18), record="R1"
+        )
         # Dense search should return empty list rather than crashing or returning arbitrary zero-vectors
         assert dense.search("launch update", [u]) == []
 

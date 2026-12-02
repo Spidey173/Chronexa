@@ -1,4 +1,5 @@
 """Shared pytest fixtures for Chronexa API tests."""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -30,4 +31,3 @@ def client():
         state.generator.provider = "none"
     with TestClient(app) as c:
         yield c
-

@@ -1,4 +1,5 @@
 """Vercel Serverless entrypoint exposing FastAPI app."""
+
 import os
 import sys
 from pathlib import Path
@@ -20,4 +21,3 @@ os.environ.setdefault("DEMO_MODE", "1")
 from src.api.app import app  # noqa: E402
 
 __all__ = ["app"]
-

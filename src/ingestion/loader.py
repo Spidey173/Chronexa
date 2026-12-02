@@ -6,6 +6,7 @@ Loads records into memory, then filters strictly by `as_of` timestamp:
 - Applies in-place message edits up to as_of
 - Supports enriched contextual windowing (speaker turns, surrounding dialog, rich metadata)
 """
+
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -85,14 +86,16 @@ def get_visible_units(as_of: Any, data_dir: Path = DATA_DIR, enriched: bool = Tr
             continue
         newer = [txt for t, txt in edits.get(u.id, []) if parse_iso_datetime(t) <= as_of_dt]
         text = u.text if not newer else _apply_edits(u.text, newer[-1])
-        out.append(Unit(
-            id=u.id,
-            record=u.record,
-            time=u_time,
-            text=text,
-            source_type=getattr(u, "source_type", "unknown"),
-            speaker=getattr(u, "speaker", ""),
-            meeting_id=getattr(u, "meeting_id", ""),
-            timestamp_iso=getattr(u, "timestamp_iso", "")
-        ))
+        out.append(
+            Unit(
+                id=u.id,
+                record=u.record,
+                time=u_time,
+                text=text,
+                source_type=getattr(u, "source_type", "unknown"),
+                speaker=getattr(u, "speaker", ""),
+                meeting_id=getattr(u, "meeting_id", ""),
+                timestamp_iso=getattr(u, "timestamp_iso", ""),
+            )
+        )
     return out

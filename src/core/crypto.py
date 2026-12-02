@@ -1,4 +1,5 @@
 """Authenticated encryption helpers for OAuth credentials stored at rest."""
+
 import json
 from typing import Any, Dict, Optional
 

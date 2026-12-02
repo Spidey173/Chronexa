@@ -1,5 +1,6 @@
 """Statistics. Questions about one storyline are correlated, so confidence intervals resample
 whole storylines, not single questions."""
+
 import random
 from collections import defaultdict
 
@@ -21,8 +22,12 @@ def cluster_bootstrap(items, key="storyline", value="score", iters=2000, seed=7)
         flat = [x for _ in names for x in clusters[r.choice(names)]]
         stats.append(sum(flat) / len(flat))
     stats.sort()
-    return {"n": len(items), "clusters": len(names), "mean": round(mean, 4),
-            "ci95": [round(stats[int(0.025 * iters)], 4), round(stats[int(0.975 * iters) - 1], 4)]}
+    return {
+        "n": len(items),
+        "clusters": len(names),
+        "mean": round(mean, 4),
+        "ci95": [round(stats[int(0.025 * iters)], 4), round(stats[int(0.975 * iters) - 1], 4)],
+    }
 
 
 def paired_permutation(a, b, key="storyline", value="score", iters=10000, seed=11):
@@ -37,9 +42,15 @@ def paired_permutation(a, b, key="storyline", value="score", iters=10000, seed=1
         return {"clusters": 0, "mean_diff": None, "p": None}
     obs = sum(per) / len(per)
     r = random.Random(seed)
-    hits = sum(abs(sum(d if r.random() < 0.5 else -d for d in per) / len(per)) >= abs(obs) - 1e-12
-               for _ in range(iters))
-    return {"clusters": len(per), "mean_diff": round(obs, 4), "p": round((hits + 1) / (iters + 1), 5)}
+    hits = sum(
+        abs(sum(d if r.random() < 0.5 else -d for d in per) / len(per)) >= abs(obs) - 1e-12
+        for _ in range(iters)
+    )
+    return {
+        "clusters": len(per),
+        "mean_diff": round(obs, 4),
+        "p": round((hits + 1) / (iters + 1), 5),
+    }
 
 
 def cohen_kappa(a, b):

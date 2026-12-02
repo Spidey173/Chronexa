@@ -1,4 +1,5 @@
 """Global configuration and path management using Pydantic Settings."""
+
 import logging
 import os
 from functools import lru_cache
@@ -21,6 +22,7 @@ def parse_bool_env(value: Optional[str], default: bool = False) -> bool:
         return False
     return default
 
+
 # Base paths
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
@@ -36,14 +38,14 @@ except (OSError, PermissionError):
     try:
         OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        _config_logger.warning("Could not create fallback outputs directory %s: %s", OUTPUTS_DIR, exc)
+        _config_logger.warning(
+            "Could not create fallback outputs directory %s: %s", OUTPUTS_DIR, exc
+        )
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=str(ROOT_DIR / ".env"),
-        env_file_encoding="utf-8",
-        extra="ignore"
+        env_file=str(ROOT_DIR / ".env"), env_file_encoding="utf-8", extra="ignore"
     )
 
     # Service & Database

@@ -3,6 +3,7 @@
 Replaces hardcoded regexes with generic library-backed date parsing relative to question as_of.
 Provides soft metadata boosting and records-on-date lookups. Never applies hard exclusions.
 """
+
 import logging
 import re
 from datetime import datetime
@@ -10,6 +11,7 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 from typing import List, Tuple, Set, Any
 from zoneinfo import ZoneInfo
+
 try:
     import dateparser
 except ImportError:
@@ -21,7 +23,7 @@ LOCAL_TZ = ZoneInfo("America/Los_Angeles")
 
 def parse_iso_datetime(val: Any) -> datetime:
     """Parses an ISO datetime string or datetime object into an offset-aware datetime.
-    
+
     If naive, explicitly assigns the workspace timezone (America/Los_Angeles).
     Supports strings with 'Z', offsets, or bare dates (YYYY-MM-DD).
     """
@@ -33,7 +35,7 @@ def parse_iso_datetime(val: Any) -> datetime:
     s = str(val).strip()
     if not s:
         raise ValueError("Cannot parse empty datetime string")
-    
+
     # Handle YYYY-MM-DD bare dates by setting to end of that day
     if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
         s += "T23:59:59"
@@ -50,10 +52,49 @@ def parse_iso_datetime(val: Any) -> datetime:
 
 
 DATE_INDICATORS = {
-    "today", "yesterday", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-    "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june",
-    "jul", "july", "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december",
-    "week", "month", "days", "day", "ago", "last", "past", "this", "next"
+    "today",
+    "yesterday",
+    "tomorrow",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "jan",
+    "january",
+    "feb",
+    "february",
+    "mar",
+    "march",
+    "apr",
+    "april",
+    "may",
+    "jun",
+    "june",
+    "jul",
+    "july",
+    "aug",
+    "august",
+    "sep",
+    "sept",
+    "september",
+    "oct",
+    "october",
+    "nov",
+    "november",
+    "dec",
+    "december",
+    "week",
+    "month",
+    "days",
+    "day",
+    "ago",
+    "last",
+    "past",
+    "this",
+    "next",
 }
 
 
@@ -73,7 +114,7 @@ def resolve_dates_with_dateparser(query: str, as_of: datetime) -> List[str]:
     # Check 1- to 3-word spans containing a temporal indicator
     for span_len in (3, 2, 1):
         for i in range(len(words) - span_len + 1):
-            span_words = words[i:i + span_len]
+            span_words = words[i : i + span_len]
             if any(w.lower() in DATE_INDICATORS for w in span_words):
                 phrase = " ".join(span_words)
                 if dateparser is not None:
@@ -81,16 +122,26 @@ def resolve_dates_with_dateparser(query: str, as_of: datetime) -> List[str]:
                         dt = dateparser.parse(
                             phrase,
                             languages=["en"],
-                            settings={
-                                "RELATIVE_BASE": base,
-                                "PREFER_DATES_FROM": "past"
-                            }
+                            settings={"RELATIVE_BASE": base, "PREFER_DATES_FROM": "past"},
                         )
                         if dt and abs((base - dt).days) <= 365:
                             # Ensure year is reasonable
                             if dt.year in (base.year, base.year - 1, base.year + 1):
                                 # Avoid false positives on common words
-                                if phrase.lower() not in {"to", "out", "we", "on", "in", "at", "did", "do", "how", "when", "day", "days"}:
+                                if phrase.lower() not in {
+                                    "to",
+                                    "out",
+                                    "we",
+                                    "on",
+                                    "in",
+                                    "at",
+                                    "did",
+                                    "do",
+                                    "how",
+                                    "when",
+                                    "day",
+                                    "days",
+                                }:
                                     resolved.add(dt.strftime("%Y-%m-%d"))
                     except Exception:
                         logger.debug("dateparser could not parse phrase '%s'", phrase)
@@ -99,9 +150,7 @@ def resolve_dates_with_dateparser(query: str, as_of: datetime) -> List[str]:
 
 
 def apply_date_boost(
-    hits: List[Tuple[Unit, float]],
-    target_dates: List[str],
-    boost_weight: float = 0.2
+    hits: List[Tuple[Unit, float]], target_dates: List[str], boost_weight: float = 0.2
 ) -> List[Tuple[Unit, float]]:
     """Applies a soft metadata boost to hits matching any target date.
 

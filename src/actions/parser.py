@@ -5,6 +5,7 @@ Validates all actions against strict schemas: allowlisted types, required fields
 and strict rejection of unauthorized extra arguments.
 Supports Claude CLI, Anthropic, OpenAI, Gemini, and a deterministic offline fallback parser.
 """
+
 import json
 import logging
 import re
@@ -85,7 +86,7 @@ class ActionParser:
 
     def _fallback_parse(self, command: str, as_of_dt: datetime) -> List[Dict[str, Any]]:
         """Generalized deterministic rule & entity based parser for workplace action intents.
-        
+
         Provides robust offline intent extraction across messages, emails, calendar events,
         reminders, app operations, ambiguity detection, and safe destructive confirmations.
         """
@@ -99,7 +100,11 @@ class ActionParser:
         # 1. Destructive actions -> confirm
         if re.search(r"\b(delete|drop|purge|wipe|destroy|clear all|remove all)\b", c_lower):
             summary = command
-            m_del = re.search(r"(?:delete|drop|purge|remove)\s+(?:all\s+)?(.*?)(?:\s+from\s+([\w\s]+))?$", command, re.I)
+            m_del = re.search(
+                r"(?:delete|drop|purge|remove)\s+(?:all\s+)?(.*?)(?:\s+from\s+([\w\s]+))?$",
+                command,
+                re.I,
+            )
             if m_del:
                 target = m_del.group(1).strip()
                 from_who = m_del.group(2).strip() if m_del.group(2) else ""
@@ -121,28 +126,43 @@ class ActionParser:
                 cands_email = self.entities.get_candidate_contacts(first_name)
                 s_name = cands_slack[0]["real_name"] if cands_slack else first_name.title()
                 e_name = cands_email[0][0].title() if cands_email else first_name.title()
-                e_company = cands_email[0][1].split("@")[-1].split(".")[0].title() if cands_email else ""
+                e_company = (
+                    cands_email[0][1].split("@")[-1].split(".")[0].title() if cands_email else ""
+                )
                 comp_str = f" at {e_company}" if e_company else ""
                 question = f"Did you mean {s_name} on Slack or {e_name}{comp_str} regarding the pricing proposal?"
                 return [{"type": "clarify", "args": {"question": question}}]
 
         # 3. Compound actions: "Email John the corrected NRR and thank Ben on Slack"
-        compound_split = re.split(r"\s+and\s+(?=(?:slack|email|message|tell|remind|book|schedule|open|move|thank)\b)", command, flags=re.I)
+        compound_split = re.split(
+            r"\s+and\s+(?=(?:slack|email|message|tell|remind|book|schedule|open|move|thank)\b)",
+            command,
+            flags=re.I,
+        )
         if len(compound_split) > 1:
             actions = []
             for part in compound_split:
-                part_res = self._fallback_parse_single(part.strip(), as_of_dt, tz_formatted, context=command)
+                part_res = self._fallback_parse_single(
+                    part.strip(), as_of_dt, tz_formatted, context=command
+                )
                 actions.extend(part_res)
             if actions:
                 return actions
 
         return self._fallback_parse_single(command, as_of_dt, tz_formatted, context=command)
 
-    def _fallback_parse_single(self, cmd: str, as_of_dt: datetime, tz_formatted: str, context: str = "") -> List[Dict[str, Any]]:
+    def _fallback_parse_single(
+        self, cmd: str, as_of_dt: datetime, tz_formatted: str, context: str = ""
+    ) -> List[Dict[str, Any]]:
         c_low = cmd.lower().strip()
 
         # Questions / memory lookup -> memory.ask
-        if c_low.startswith(("what", "who", "when", "where", "why", "how", "did i", "is there", "do i")) and "?" in cmd:
+        if (
+            c_low.startswith(
+                ("what", "who", "when", "where", "why", "how", "did i", "is there", "do i")
+            )
+            and "?" in cmd
+        ):
             return [{"type": "memory.ask", "args": {"question": cmd}}]
 
         # App open: "Open Figma", "Launch Chrome"
@@ -152,7 +172,11 @@ class ActionParser:
             return [{"type": "app.open", "args": {"app": app_name}}]
 
         # Calendar update: "Move board deck prep to 3pm"
-        m_move = re.search(r"(?:move|reschedule|update|push|shift)\s+(.*?)\s+to\s+(\d+(?::\d+)?\s*(?:am|pm)?)", cmd, re.I)
+        m_move = re.search(
+            r"(?:move|reschedule|update|push|shift)\s+(.*?)\s+to\s+(\d+(?::\d+)?\s*(?:am|pm)?)",
+            cmd,
+            re.I,
+        )
         if m_move:
             ev_query = m_move.group(1).strip()
             target_time = m_move.group(2).strip().lower()
@@ -171,20 +195,19 @@ class ActionParser:
                 ev_st = ev.get("start", {}).get("dateTime", "")
                 base_date = ev_st[:10] if ev_st else as_of_dt.strftime("%Y-%m-%d")
                 st_iso = f"{base_date}T{hour:02d}:{minute:02d}:00{tz_formatted}"
-                en_iso = f"{base_date}T{hour+1:02d}:{minute:02d}:00{tz_formatted}"
-                return [{
-                    "type": "calendar.update_event",
-                    "args": {
-                        "event_id": ev_id,
-                        "start": st_iso,
-                        "end": en_iso
+                en_iso = f"{base_date}T{hour + 1:02d}:{minute:02d}:00{tz_formatted}"
+                return [
+                    {
+                        "type": "calendar.update_event",
+                        "args": {"event_id": ev_id, "start": st_iso, "end": en_iso},
                     }
-                }]
+                ]
 
         # Calendar create: "Book 30 minutes with Ben tomorrow at 2 about the NRR fix"
         m_book = re.search(
             r"(?:book|schedule|create event|set up)\s+(?:a\s+)?(?:(\d+)\s*min(?:ute)?s?\s+)?(?:meeting\s+)?with\s+([\w\s]+?)\s+(tomorrow|today|on\s+[\w\s\d]+?)\s+at\s+(\d+(?::\d+)?\s*(?:am|pm)?)(?:.*?\babout\s+(.*))?",
-            cmd, re.I
+            cmd,
+            re.I,
         )
         if m_book:
             dur_mins = int(m_book.group(1)) if m_book.group(1) else 30
@@ -194,7 +217,9 @@ class ActionParser:
             topic = m_book.group(5).strip() if m_book.group(5) else "Meeting discussion"
 
             target_day = as_of_dt + timedelta(days=1) if "tomorrow" in day_str else as_of_dt
-            is_pm = "pm" in time_str or ("am" not in time_str and int(re.sub(r"[^\d:]", "", time_str).split(":")[0]) <= 6)
+            is_pm = "pm" in time_str or (
+                "am" not in time_str and int(re.sub(r"[^\d:]", "", time_str).split(":")[0]) <= 6
+            )
             time_digits = re.sub(r"[^\d:]", "", time_str)
             parts = time_digits.split(":")
             hour = int(parts[0])
@@ -204,21 +229,29 @@ class ActionParser:
             start_dt = target_day.replace(hour=hour, minute=minute, second=0, microsecond=0)
             end_dt = start_dt + timedelta(minutes=dur_mins)
 
-            st_iso = f"{start_dt.strftime('%Y-%m-%d')}T{start_dt.strftime('%H:%M:%S')}{tz_formatted}"
+            st_iso = (
+                f"{start_dt.strftime('%Y-%m-%d')}T{start_dt.strftime('%H:%M:%S')}{tz_formatted}"
+            )
             en_iso = f"{end_dt.strftime('%Y-%m-%d')}T{end_dt.strftime('%H:%M:%S')}{tz_formatted}"
             attendee_email = self.entities.resolve_email(who, context=context or cmd)
             attendees_list = [attendee_email] if attendee_email else []
 
-            title = f"{topic.title()} discussion" if "discussion" not in topic.lower() else topic.title()
-            return [{
-                "type": "calendar.create_event",
-                "args": {
-                    "title": title,
-                    "start": st_iso,
-                    "end": en_iso,
-                    "attendees": attendees_list
+            title = (
+                f"{topic.title()} discussion"
+                if "discussion" not in topic.lower()
+                else topic.title()
+            )
+            return [
+                {
+                    "type": "calendar.create_event",
+                    "args": {
+                        "title": title,
+                        "start": st_iso,
+                        "end": en_iso,
+                        "attendees": attendees_list,
+                    },
                 }
-            }]
+            ]
 
         # Reminders relative to calendar event: "Remind me an hour before the board meeting to print the deck"
         m_rem_ev = re.search(r"remind me\s+(?:an?\s+hour\s+before\s+(.*?)\s+to\s+(.*))", cmd, re.I)
@@ -235,8 +268,16 @@ class ActionParser:
             return [{"type": "reminder.create", "args": {"due": due_iso, "text": task_text}}]
 
         # Reminders with date & time: "Remind me to follow up with Acme on the 25th at 9am" / "Remind me tomorrow at 9am to check metrics"
-        m_rem_dt1 = re.search(r"remind me\s+(tomorrow|today|on\s+(?:the\s+)?\d+(?:st|nd|rd|th)?|at\s+\d+(?::\d+)?\s*(?:am|pm)?)(?:.*?\s+at\s+(\d+(?::\d+)?\s*(?:am|pm)?))?\s+to\s+(.*)", cmd, re.I)
-        m_rem_dt2 = re.search(r"remind me(?:\s+to)?\s+(.*?)\s+(?:(tomorrow|today|on\s+(?:the\s+)?\d+(?:st|nd|rd|th)?)\s+)?at\s+(\d+(?::\d+)?\s*(?:am|pm)?)", cmd, re.I)
+        m_rem_dt1 = re.search(
+            r"remind me\s+(tomorrow|today|on\s+(?:the\s+)?\d+(?:st|nd|rd|th)?|at\s+\d+(?::\d+)?\s*(?:am|pm)?)(?:.*?\s+at\s+(\d+(?::\d+)?\s*(?:am|pm)?))?\s+to\s+(.*)",
+            cmd,
+            re.I,
+        )
+        m_rem_dt2 = re.search(
+            r"remind me(?:\s+to)?\s+(.*?)\s+(?:(tomorrow|today|on\s+(?:the\s+)?\d+(?:st|nd|rd|th)?)\s+)?at\s+(\d+(?::\d+)?\s*(?:am|pm)?)",
+            cmd,
+            re.I,
+        )
 
         if m_rem_dt1 or m_rem_dt2:
             if m_rem_dt1:
@@ -276,27 +317,44 @@ class ActionParser:
             return [{"type": "reminder.create", "args": {"due": due_iso, "text": task_text}}]
 
         # Slack channel message: "Tell the route planner channel we're launching October 21" or "Post in #general hello"
-        m_chan = re.search(r"(?:tell|message|post in)\s+(?:the\s+)?([#\w\s-]+?)\s+channel\s+(?:that|we're|saying|about)?\s*(.*)", cmd, re.I)
+        m_chan = re.search(
+            r"(?:tell|message|post in)\s+(?:the\s+)?([#\w\s-]+?)\s+channel\s+(?:that|we're|saying|about)?\s*(.*)",
+            cmd,
+            re.I,
+        )
         if not m_chan:
-            m_chan = re.search(r"(?:tell|message|post in)\s+(?:the\s+)?(#[a-zA-Z0-9_-]+)\s+(?:that|we're|saying|about)?\s*(.*)", cmd, re.I)
+            m_chan = re.search(
+                r"(?:tell|message|post in)\s+(?:the\s+)?(#[a-zA-Z0-9_-]+)\s+(?:that|we're|saying|about)?\s*(.*)",
+                cmd,
+                re.I,
+            )
         if m_chan:
             target_chan = m_chan.group(1).strip()
             msg_text = m_chan.group(2).strip()
-            chan_id = self.entities.resolve_slack_channel(target_chan) or (f"#{target_chan.lstrip('#')}")
+            chan_id = self.entities.resolve_slack_channel(target_chan) or (
+                f"#{target_chan.lstrip('#')}"
+            )
             if "we're" in cmd.lower() and not msg_text.lower().startswith("we're"):
                 msg_text = f"We're {msg_text}"
-            return [{
-                "type": "slack.send_message",
-                "args": {
-                    "to": chan_id,
-                    "text": msg_text or f"Update: {cmd}"
+            return [
+                {
+                    "type": "slack.send_message",
+                    "args": {"to": chan_id, "text": msg_text or f"Update: {cmd}"},
                 }
-            }]
+            ]
 
         # Slack direct message: "Message Sarah on Slack that the geocoding fix looks good", "thank Ben on Slack"
-        m_slack_user = re.search(r"(?:message|tell|slack|ping|thank)\s+([\w\s.-]+?)\s+on\s+slack(?:\s+(?:that|for|saying|we're|to)?\s*(.*))?", cmd, re.I)
+        m_slack_user = re.search(
+            r"(?:message|tell|slack|ping|thank)\s+([\w\s.-]+?)\s+on\s+slack(?:\s+(?:that|for|saying|we're|to)?\s*(.*))?",
+            cmd,
+            re.I,
+        )
         if not m_slack_user:
-            m_slack_user = re.search(r"(?:message|tell|slack|ping|thank)\s+([\w\s.-]+?)(?:\s+(?:that|for|saying|we're|to)\s+(.*))", cmd, re.I)
+            m_slack_user = re.search(
+                r"(?:message|tell|slack|ping|thank)\s+([\w\s.-]+?)(?:\s+(?:that|for|saying|we're|to)\s+(.*))",
+                cmd,
+                re.I,
+            )
         if m_slack_user:
             who = m_slack_user.group(1).strip()
             msg_body = m_slack_user.group(2).strip() if m_slack_user.group(2) else ""
@@ -306,18 +364,18 @@ class ActionParser:
                     msg_body = f"Thanks for catching that NRR calculation, {who.title()}!"
                 elif not msg_body:
                     msg_body = "Hello from Alex"
-                return [{
-                    "type": "slack.send_message",
-                    "args": {
-                        "to": user_id,
-                        "text": msg_body
-                    }
-                }]
+                return [{"type": "slack.send_message", "args": {"to": user_id, "text": msg_body}}]
 
         # Email: "Email Sarah Patel and ask if she's had a chance to look at the proposal", "Email John the corrected NRR"
-        m_email = re.search(r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.-]+?)\s+(?:and\s+ask\s+if\s+|saying\s+|that\s+|about\s+|the\s+)(.*)", cmd, re.I)
+        m_email = re.search(
+            r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.-]+?)\s+(?:and\s+ask\s+if\s+|saying\s+|that\s+|about\s+|the\s+)(.*)",
+            cmd,
+            re.I,
+        )
         if not m_email:
-            m_email = re.search(r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.-]+?)(?:\s+(.*))?$", cmd, re.I)
+            m_email = re.search(
+                r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.-]+?)(?:\s+(.*))?$", cmd, re.I
+            )
         if m_email:
             who = m_email.group(1).strip()
             content = m_email.group(2).strip() if m_email.group(2) else "Follow-up"
@@ -331,21 +389,19 @@ class ActionParser:
                 elif "nrr" in c_low:
                     subject = "Corrected NRR"
                     body = f"Hi {who.split()[0].title()},\n\nThe corrected NRR is 112%.\n\nThanks,\nAlex"
-                return [{
-                    "type": "gmail.send",
-                    "args": {
-                        "to": [email_addr],
-                        "subject": subject,
-                        "body": body
+                return [
+                    {
+                        "type": "gmail.send",
+                        "args": {"to": [email_addr], "subject": subject, "body": body},
                     }
-                }]
+                ]
 
         # If completely unhandled by deterministic rules
         raise ActionValidationError(f"Unable to parse command into a safe dry-run action: '{cmd}'")
 
     def parse(self, command: str, as_of: Optional[str] = None) -> List[Dict[str, Any]]:
         """Parses a natural language command into validated, schema-compliant dry-run actions.
-        
+
         Uses active LLM provider if configured; falls back to deterministic rule engine.
         Invariants:
         - Strict schema validation on every action
@@ -354,7 +410,7 @@ class ActionParser:
         """
         target_as_of = as_of or self.default_as_of
         as_of_dt = parse_iso_datetime(target_as_of)
-        
+
         # If no active provider, use deterministic offline parser
         if self.provider == "none":
             actions = self._fallback_parse(command, as_of_dt)
@@ -365,7 +421,9 @@ class ActionParser:
         mem_context = "\n".join([f"- {u.text}" for u, _ in mem_hits])
 
         known_entities_str = self.entities.format_entities_for_prompt()
-        sys_prompt = SYSTEM_ACTION_PROMPT.format(as_of=target_as_of, known_entities=known_entities_str)
+        sys_prompt = SYSTEM_ACTION_PROMPT.format(
+            as_of=target_as_of, known_entities=known_entities_str
+        )
         user_prompt = f"Command: {command}\n\nRelevant Memory Context:\n{mem_context}\n\nJSON Action Response:"
 
         raw = "{}"
@@ -397,8 +455,14 @@ class ActionParser:
                 return validate_actions_list(actions)
             except Exception as fb_err:
                 # Never return empty success silently on error
-                logger.exception("Deterministic fallback could not parse action command '%s'", command)
-                return [{
-                    "type": "clarify",
-                    "args": {"question": f"Could not safely parse command: '{command}'. Error: {fb_err}"}
-                }]
+                logger.exception(
+                    "Deterministic fallback could not parse action command '%s'", command
+                )
+                return [
+                    {
+                        "type": "clarify",
+                        "args": {
+                            "question": f"Could not safely parse command: '{command}'. Error: {fb_err}"
+                        },
+                    }
+                ]

@@ -8,6 +8,7 @@ Tests:
 Measures: Recall@5, Recall@10, MRR, Found None@20 on dev_paraphrases.jsonl.
 Strictly restricted to DEV dataset.
 """
+
 import json
 import sys
 import time
@@ -29,8 +30,9 @@ DEV_PATH = EVAL_DIR / "dev_paraphrases.jsonl"
 MODELS = [
     "sentence-transformers/all-MiniLM-L6-v2",
     "BAAI/bge-small-en-v1.5",
-    "BAAI/bge-base-en-v1.5"
+    "BAAI/bge-base-en-v1.5",
 ]
+
 
 def main():
     with open(DEV_PATH, "r", encoding="utf-8") as f:
@@ -45,24 +47,22 @@ def main():
         print(f"\n--- Testing Model: {model_name} ---")
         runner = EvaluationRunner(DATA_DIR)
         start = time.time()
-        
+
         # Test dense_only config
-        res = runner.run_eval(
-            questions,
-            config="dense_only",
-            dense_model=model_name
-        )
+        res = runner.run_eval(questions, config="dense_only", dense_model=model_name)
         elapsed = time.time() - start
-        
-        results.append({
-            "model": model_name,
-            "complete_unit@5": res["complete_unit@5"],
-            "complete_unit@10": res["complete_unit@10"],
-            "mrr": res["mrr"],
-            "found_none@20": res["found_none@20"],
-            "elapsed_sec": round(elapsed, 2)
-        })
-        
+
+        results.append(
+            {
+                "model": model_name,
+                "complete_unit@5": res["complete_unit@5"],
+                "complete_unit@10": res["complete_unit@10"],
+                "mrr": res["mrr"],
+                "found_none@20": res["found_none@20"],
+                "elapsed_sec": round(elapsed, 2),
+            }
+        )
+
         print(f"Results for {model_name}:")
         print(f"  Recall@5:        {res['complete_unit@5']:.1%}")
         print(f"  Recall@10:       {res['complete_unit@10']:.1%}")
@@ -76,7 +76,9 @@ def main():
     print("| Model | Recall@5 | Recall@10 | MRR | Found None@20 | Time (s) |")
     print("|---|---|---|---|---|---|")
     for r in results:
-        print(f"| `{r['model']}` | {r['complete_unit@5']:.1%} | {r['complete_unit@10']:.1%} | {r['mrr']:.4f} | {r['found_none@20']:.1%} | {r['elapsed_sec']}s |")
+        print(
+            f"| `{r['model']}` | {r['complete_unit@5']:.1%} | {r['complete_unit@10']:.1%} | {r['mrr']:.4f} | {r['found_none@20']:.1%} | {r['elapsed_sec']}s |"
+        )
 
 
 if __name__ == "__main__":

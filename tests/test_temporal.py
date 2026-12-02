@@ -1,5 +1,5 @@
-"""Tests for temporal filtering, timezone handling, message edits, and deletions using pytest.
-"""
+"""Tests for temporal filtering, timezone handling, message edits, and deletions using pytest."""
+
 from datetime import datetime
 
 from eval_harness.records import Unit, load
@@ -84,16 +84,21 @@ def test_edit_preserves_enriched_headers():
 def test_dateparser_missing_fallback_iso_dates_only():
     """Verifies reduced functionality when dateparser is unavailable: ISO dates resolve, relative dates skipped."""
     import src.retrieval.temporal as temporal_mod
+
     orig = temporal_mod.dateparser
     try:
         temporal_mod.dateparser = None
         as_of = parse_iso_datetime("2026-09-18T18:00:00-07:00")
         # 1. Explicit ISO date should still be extracted via regex
-        res_iso = temporal_mod.resolve_dates_with_dateparser("Status report for 2026-09-15 meeting", as_of)
+        res_iso = temporal_mod.resolve_dates_with_dateparser(
+            "Status report for 2026-09-15 meeting", as_of
+        )
         assert res_iso == ["2026-09-15"]
 
         # 2. Relative date expression cannot be parsed without dateparser, returns empty without crashing
-        res_rel = temporal_mod.resolve_dates_with_dateparser("What blockers were discussed yesterday?", as_of)
+        res_rel = temporal_mod.resolve_dates_with_dateparser(
+            "What blockers were discussed yesterday?", as_of
+        )
         assert res_rel == []
     finally:
         temporal_mod.dateparser = orig
@@ -102,11 +107,14 @@ def test_dateparser_missing_fallback_iso_dates_only():
 def test_dateparser_missing_date_boost_no_crash():
     """Verifies apply_date_boost safely operates with or without resolved target dates."""
     import src.retrieval.temporal as temporal_mod
+
     orig = temporal_mod.dateparser
     try:
         temporal_mod.dateparser = None
         # Should execute safely using regex extraction only
-        u = Unit(id="U1", text="Discussion on 2026-09-15", time=datetime(2026, 9, 15, 10, 0), record="R1")
+        u = Unit(
+            id="U1", text="Discussion on 2026-09-15", time=datetime(2026, 9, 15, 10, 0), record="R1"
+        )
         boosted = temporal_mod.apply_date_boost([(u, 0.5)], ["2026-09-15"])
         assert len(boosted) == 1
         assert boosted[0][1] >= 0.5

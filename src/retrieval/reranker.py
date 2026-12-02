@@ -6,6 +6,7 @@ Re-scores candidate passages from hybrid BM25 + dense search using deep cross-at
 - Output: top 8 reranked passages
 - Text Truncation: truncates passages exceeding 512 tokens (approx 2000 characters) to prevent OOM
 """
+
 import logging
 import time
 from typing import List, Tuple, Optional, Dict, Any
@@ -14,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from fastembed.rerank.cross_encoder import TextCrossEncoder
+
     HAS_FASTEMBED_RERANK = True
 except ImportError:
     TextCrossEncoder = None
@@ -29,7 +31,7 @@ class CrossEncoderReranker:
         max_chars: int = 2000,
         threads: Optional[int] = 4,
         batch_size: int = 40,
-        cache_dir: Optional[str] = None
+        cache_dir: Optional[str] = None,
     ):
         self.model_name = model_name
         self.max_chars = max_chars
@@ -37,6 +39,7 @@ class CrossEncoderReranker:
         self.batch_size = batch_size
         import os
         from pathlib import Path
+
         if not cache_dir:
             cache_dir = os.environ.get("FASTEMBED_CACHE_PATH")
             if not cache_dir:
@@ -45,18 +48,22 @@ class CrossEncoderReranker:
                 if bundled.exists():
                     cache_dir = str(bundled)
         self.cache_dir = cache_dir
-        
+
         self.encoder = None
         self.load_time_sec = 0.0
         if HAS_FASTEMBED_RERANK and TextCrossEncoder is not None:
             try:
                 t0 = time.time()
-                self.encoder = TextCrossEncoder(model_name=model_name, cache_dir=cache_dir, threads=threads)
+                self.encoder = TextCrossEncoder(
+                    model_name=model_name, cache_dir=cache_dir, threads=threads
+                )
                 self.load_time_sec = time.time() - t0
             except Exception as e:
                 self.encoder = None
-                logger.warning("Could not initialize cross-encoder (%s); falling back to passthrough.", e)
-        
+                logger.warning(
+                    "Could not initialize cross-encoder (%s); falling back to passthrough.", e
+                )
+
         self.truncation_count = 0
         self.total_candidates_processed = 0
 
@@ -65,10 +72,7 @@ class CrossEncoderReranker:
         return self.encoder is not None
 
     def rerank(
-        self,
-        query: str,
-        candidates: List[Tuple[Unit, float]],
-        top_k: Optional[int] = None
+        self, query: str, candidates: List[Tuple[Unit, float]], top_k: Optional[int] = None
     ) -> List[Tuple[Unit, float]]:
         """Reranks candidate (Unit, initial_score) pairs using cross-encoder cross-attention.
 
@@ -87,7 +91,7 @@ class CrossEncoderReranker:
             text = u.text
             if len(text) > self.max_chars:
                 self.truncation_count += 1
-                text = text[:self.max_chars]
+                text = text[: self.max_chars]
             doc_texts.append(text)
 
         # Cross-encoder inference with tuned batch size
@@ -104,10 +108,7 @@ class CrossEncoderReranker:
         return reranked
 
     def rerank_multi_queries(
-        self,
-        queries: List[str],
-        candidates: List[Tuple[Unit, float]],
-        top_k: Optional[int] = None
+        self, queries: List[str], candidates: List[Tuple[Unit, float]], top_k: Optional[int] = None
     ) -> List[Tuple[Unit, float]]:
         """Reranks candidate (Unit, initial_score) pairs across multiple queries using cross-attention.
 
@@ -136,7 +137,7 @@ class CrossEncoderReranker:
             text = u.text
             if len(text) > self.max_chars:
                 self.truncation_count += 1
-                text = text[:self.max_chars]
+                text = text[: self.max_chars]
             doc_texts.append(text)
 
         max_scores = [-float("inf")] * len(candidates)
@@ -146,10 +147,7 @@ class CrossEncoderReranker:
                 if float(s) > max_scores[i]:
                     max_scores[i] = float(s)
 
-        reranked = [
-            (candidates[i][0], max_scores[i])
-            for i in range(len(candidates))
-        ]
+        reranked = [(candidates[i][0], max_scores[i]) for i in range(len(candidates))]
         reranked.sort(key=lambda x: x[1], reverse=True)
 
         if top_k is not None:
@@ -164,5 +162,5 @@ class CrossEncoderReranker:
                 self.truncation_count / self.total_candidates_processed
                 if self.total_candidates_processed > 0
                 else 0.0
-            )
+            ),
         }

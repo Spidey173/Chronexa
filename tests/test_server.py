@@ -8,6 +8,7 @@ Tests cover:
 - Security enforcement (security headers, CORS, payload size limits)
 - File access restrictions (blocking .env, .git, and internal source code)
 """
+
 import uuid
 import pytest
 from src.api.app import MAX_REQUEST_BODY_BYTES, reset_rate_limits
@@ -51,12 +52,16 @@ def test_health_endpoint(client):
 
 
 def test_search_post_valid_hybrid(client, auth_headers):
-    res = client.post("/api/search", json={
-        "query": "When is Route Planner v2 launching?",
-        "as_of": "2026-09-18T18:00:00-07:00",
-        "mode": "hybrid",
-        "top_k": 5
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/search",
+        json={
+            "query": "When is Route Planner v2 launching?",
+            "as_of": "2026-09-18T18:00:00-07:00",
+            "mode": "hybrid",
+            "top_k": 5,
+        },
+        headers=auth_headers,
+    )
     assert res.status_code == 200
     body = res.json()
     assert "results" in body
@@ -75,10 +80,11 @@ def test_search_get_query_params(client, auth_headers):
 
 
 def test_search_rejects_empty_query(client, auth_headers):
-    res = client.post("/api/search", json={
-        "query": "   ",
-        "as_of": "2026-09-18T18:00:00-07:00"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/search",
+        json={"query": "   ", "as_of": "2026-09-18T18:00:00-07:00"},
+        headers=auth_headers,
+    )
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
@@ -86,10 +92,11 @@ def test_search_rejects_empty_query(client, auth_headers):
 
 
 def test_search_rejects_invalid_mode(client, auth_headers):
-    res = client.post("/api/search", json={
-        "query": "launch date",
-        "mode": "unsupported_mode"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/search",
+        json={"query": "launch date", "mode": "unsupported_mode"},
+        headers=auth_headers,
+    )
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
@@ -97,34 +104,34 @@ def test_search_rejects_invalid_mode(client, auth_headers):
 
 
 def test_search_rejects_out_of_bounds_top_k(client, auth_headers):
-    res = client.post("/api/search", json={
-        "query": "launch date",
-        "top_k": 0
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/search", json={"query": "launch date", "top_k": 0}, headers=auth_headers
+    )
     assert res.status_code == 400
 
-    res2 = client.post("/api/search", json={
-        "query": "launch date",
-        "top_k": 100
-    }, headers=auth_headers)
+    res2 = client.post(
+        "/api/search", json={"query": "launch date", "top_k": 100}, headers=auth_headers
+    )
     assert res2.status_code == 400
 
 
 def test_search_rejects_malformed_as_of(client, auth_headers):
-    res = client.post("/api/search", json={
-        "query": "launch date",
-        "as_of": "not-a-real-date"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/search",
+        json={"query": "launch date", "as_of": "not-a-real-date"},
+        headers=auth_headers,
+    )
     assert res.status_code == 400
     body = res.json()
     assert "as_of" in body.get("error", "").lower()
 
 
 def test_action_parsing_app_open(client, auth_headers):
-    res = client.post("/api/action", json={
-        "command": "Open Figma",
-        "as_of": "2026-09-18T18:00:00-07:00"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/action",
+        json={"command": "Open Figma", "as_of": "2026-09-18T18:00:00-07:00"},
+        headers=auth_headers,
+    )
     assert res.status_code == 200
     body = res.json()
     assert body.get("command") == "Open Figma"
@@ -135,10 +142,11 @@ def test_action_parsing_app_open(client, auth_headers):
 
 
 def test_action_parsing_destructive_confirm(client, auth_headers):
-    res = client.post("/api/action", json={
-        "command": "Delete all my emails from Marcus",
-        "as_of": "2026-09-18T18:00:00-07:00"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/action",
+        json={"command": "Delete all my emails from Marcus", "as_of": "2026-09-18T18:00:00-07:00"},
+        headers=auth_headers,
+    )
     assert res.status_code == 200
     body = res.json()
     predicted = body.get("predicted", [])
@@ -147,10 +155,14 @@ def test_action_parsing_destructive_confirm(client, auth_headers):
 
 
 def test_action_parsing_ambiguity_clarify(client, auth_headers):
-    res = client.post("/api/action", json={
-        "command": "Message Sarah about the pricing proposal",
-        "as_of": "2026-09-18T18:00:00-07:00"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/action",
+        json={
+            "command": "Message Sarah about the pricing proposal",
+            "as_of": "2026-09-18T18:00:00-07:00",
+        },
+        headers=auth_headers,
+    )
     assert res.status_code == 200
     body = res.json()
     predicted = body.get("predicted", [])
@@ -159,26 +171,29 @@ def test_action_parsing_ambiguity_clarify(client, auth_headers):
 
 
 def test_action_rejects_missing_command(client, auth_headers):
-    res = client.post("/api/action", json={
-        "command": ""
-    }, headers=auth_headers)
+    res = client.post("/api/action", json={"command": ""}, headers=auth_headers)
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
 
 
 def test_action_rejects_malformed_as_of(client, auth_headers):
-    res = client.post("/api/action", json={
-        "command": "Open Figma",
-        "as_of": "2026-99-99T99:99:99"
-    }, headers=auth_headers)
+    res = client.post(
+        "/api/action",
+        json={"command": "Open Figma", "as_of": "2026-99-99T99:99:99"},
+        headers=auth_headers,
+    )
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
 
 
 def test_malformed_json_body(client, auth_headers):
-    res = client.post("/api/search", content=b"not-json{{{", headers={"Content-Type": "application/json", **auth_headers})
+    res = client.post(
+        "/api/search",
+        content=b"not-json{{{",
+        headers={"Content-Type": "application/json", **auth_headers},
+    )
     assert res.status_code == 400
     body = res.json()
     assert "error" in body
@@ -186,7 +201,11 @@ def test_malformed_json_body(client, auth_headers):
 
 def test_payload_too_large_rejected(client, auth_headers):
     large_payload = b"x" * (MAX_REQUEST_BODY_BYTES + 1024)
-    res = client.post("/api/search", content=large_payload, headers={"Content-Type": "application/json", **auth_headers})
+    res = client.post(
+        "/api/search",
+        content=large_payload,
+        headers={"Content-Type": "application/json", **auth_headers},
+    )
     assert res.status_code == 413
 
 
@@ -349,9 +368,7 @@ def test_demo_mode_in_memory_proposals():
 
     # Create isolated in-memory engine mimicking DEMO_MODE
     demo_engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     Base.metadata.create_all(bind=demo_engine)
     DemoSession = sessionmaker(bind=demo_engine)
@@ -365,14 +382,14 @@ def test_demo_mode_in_memory_proposals():
             command="Open Figma",
             as_of="2026-09-18T18:00:00-07:00",
             status="proposed",
-            payload=[{"type": "app.open", "args": {"app": "Figma"}}]
+            payload=[{"type": "app.open", "args": {"app": "Figma"}}],
         )
         db.add(prop)
         audit = AuditLog(
             user_id="demo-user",
             action="propose",
             resource_type="action_proposal",
-            resource_id="demo-prop-1"
+            resource_id="demo-prop-1",
         )
         db.add(audit)
         db.commit()
@@ -403,24 +420,32 @@ def test_vector_store_health_reports_count(client):
 
 def test_search_rerank_toggle(client, auth_headers):
     # Fast mode (rerank=False, default)
-    res_fast = client.post("/api/search", json={
-        "query": "When is Route Planner v2 launching?",
-        "as_of": "2026-09-18T18:00:00-07:00",
-        "mode": "hybrid",
-        "top_k": 3,
-        "rerank": False
-    }, headers=auth_headers)
+    res_fast = client.post(
+        "/api/search",
+        json={
+            "query": "When is Route Planner v2 launching?",
+            "as_of": "2026-09-18T18:00:00-07:00",
+            "mode": "hybrid",
+            "top_k": 3,
+            "rerank": False,
+        },
+        headers=auth_headers,
+    )
     assert res_fast.status_code == 200
     assert len(res_fast.json()["results"]) == 3
 
     # Opt-in deep rerank mode (rerank=True)
-    res_deep = client.post("/api/search", json={
-        "query": "When is Route Planner v2 launching?",
-        "as_of": "2026-09-18T18:00:00-07:00",
-        "mode": "hybrid",
-        "top_k": 3,
-        "rerank": True
-    }, headers=auth_headers)
+    res_deep = client.post(
+        "/api/search",
+        json={
+            "query": "When is Route Planner v2 launching?",
+            "as_of": "2026-09-18T18:00:00-07:00",
+            "mode": "hybrid",
+            "top_k": 3,
+            "rerank": True,
+        },
+        headers=auth_headers,
+    )
     assert res_deep.status_code == 200
     assert len(res_deep.json()["results"]) == 3
 
@@ -482,21 +507,22 @@ def test_database_auto_prune_capping(monkeypatch):
     from src.core.config import settings
 
     test_engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     Base.metadata.create_all(bind=test_engine)
     Session = sessionmaker(bind=test_engine)
     db = Session()
 
     try:
-        user = User(id="prune-test-user", email="test@prune.local", role="operator", hashed_password="pw")
+        user = User(
+            id="prune-test-user", email="test@prune.local", role="operator", hashed_password="pw"
+        )
         db.add(user)
         db.commit()
 
         # Seed 105 proposals
         import datetime
+
         base_time = datetime.datetime.now(datetime.timezone.utc)
         for i in range(105):
             p = ActionProposal(
@@ -506,7 +532,7 @@ def test_database_auto_prune_capping(monkeypatch):
                 as_of="2026-09-18T18:00:00-07:00",
                 status="proposed",
                 payload=[{"type": "app.open", "args": {"app": f"App{i}"}}],
-                created_at=base_time + datetime.timedelta(seconds=i)
+                created_at=base_time + datetime.timedelta(seconds=i),
             )
             db.add(p)
             a = AuditLog(
@@ -515,7 +541,7 @@ def test_database_auto_prune_capping(monkeypatch):
                 action="propose",
                 resource_type="action_proposal",
                 resource_id=f"prop-{i:03d}",
-                timestamp=base_time + datetime.timedelta(seconds=i)
+                timestamp=base_time + datetime.timedelta(seconds=i),
             )
             db.add(a)
         db.commit()
@@ -523,10 +549,7 @@ def test_database_auto_prune_capping(monkeypatch):
         assert db.query(ActionProposal).count() == 105
 
         engine_state = EngineState.get_instance(pre_warm=False)
-        req = ActionProposeRequest(
-            command="Open Calendar",
-            as_of="2026-09-18T18:00:00-07:00"
-        )
+        req = ActionProposeRequest(command="Open Calendar", as_of="2026-09-18T18:00:00-07:00")
 
         # With DEMO_MODE=False and CHRONEXA_OFFLINE=False (and no VERCEL), production audit trail is NOT pruned
         monkeypatch.setattr(settings, "DEMO_MODE", False)
@@ -541,4 +564,3 @@ def test_database_auto_prune_capping(monkeypatch):
         assert db.query(ActionProposal).count() <= 100
     finally:
         db.close()
-

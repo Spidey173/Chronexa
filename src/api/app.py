@@ -1,4 +1,5 @@
 """FastAPI Application factory and lifespan configuration."""
+
 import logging
 import time
 from collections import defaultdict
@@ -52,13 +53,17 @@ def _is_rate_limited(client_ip: str, check_db: bool = True) -> bool:
             import random
             from src.db.session import SessionLocal
             from src.db.models import RateLimitRecord
+
             db = SessionLocal()
             try:
                 # Query recent requests in sliding window
-                db_count = db.query(RateLimitRecord).filter(
-                    RateLimitRecord.client_ip == client_ip,
-                    RateLimitRecord.timestamp > cutoff
-                ).count()
+                db_count = (
+                    db.query(RateLimitRecord)
+                    .filter(
+                        RateLimitRecord.client_ip == client_ip, RateLimitRecord.timestamp > cutoff
+                    )
+                    .count()
+                )
                 if db_count >= _RATE_LIMIT_PER_MINUTE:
                     return True
                 # Record event in database
@@ -95,6 +100,7 @@ def reset_rate_limits():
         try:
             from src.db.session import SessionLocal
             from src.db.models import RateLimitRecord
+
             db = SessionLocal()
             try:
                 db.query(RateLimitRecord).delete()
@@ -102,7 +108,9 @@ def reset_rate_limits():
             finally:
                 db.close()
         except Exception:
-            logger.warning("Failed to reset persistent rate-limit records in database.", exc_info=True)
+            logger.warning(
+                "Failed to reset persistent rate-limit records in database.", exc_info=True
+            )
 
 
 @asynccontextmanager
@@ -129,8 +137,9 @@ app = FastAPI(
     title="Chronexa API",
     description="Workplace Memory System & Safe Action Assistant API with Point-in-Time Retrieval and Human-in-the-Loop Dry-Runs",
     version="2.0.0",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
+
 
 # Custom CORS & Security Middleware
 @app.middleware("http")
@@ -148,8 +157,8 @@ async def security_and_limits_middleware(request: Request, call_next):
             content={
                 "error": "Forbidden: Access to hidden files, system configuration, and internal source code is forbidden.",
                 "detail": "Forbidden: Access denied",
-                "status": "error"
-            }
+                "status": "error",
+            },
         )
 
     # 2. Per-IP Rate Limiting (60 requests/minute)
@@ -161,8 +170,8 @@ async def security_and_limits_middleware(request: Request, call_next):
             content={
                 "error": "Too Many Requests: Rate limit exceeded (60 req/min). Please try again shortly.",
                 "detail": "Rate limit exceeded",
-                "status": "error"
-            }
+                "status": "error",
+            },
         )
 
     # 3. Enforce maximum request body size (64 KB)
@@ -175,13 +184,13 @@ async def security_and_limits_middleware(request: Request, call_next):
                     content={
                         "error": f"Payload Too Large: Maximum allowed body is {MAX_REQUEST_BODY_BYTES} bytes.",
                         "detail": f"Payload Too Large: Maximum allowed body is {MAX_REQUEST_BODY_BYTES} bytes.",
-                        "status": "error"
-                    }
+                        "status": "error",
+                    },
                 )
         except ValueError:
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={"error": "Invalid Content-Length header", "status": "error"}
+                content={"error": "Invalid Content-Length header", "status": "error"},
             )
 
     response = await call_next(request)
@@ -221,11 +230,7 @@ app.add_middleware(
 async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
     return JSONResponse(
         status_code=exc.status_code,
-        content={
-            "error": str(exc.detail),
-            "detail": str(exc.detail),
-            "status": "error"
-        }
+        content={"error": str(exc.detail), "detail": str(exc.detail), "status": "error"},
     )
 
 
@@ -250,11 +255,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         safe_details.append(item)
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST,
-        content={
-            "error": err_msg,
-            "detail": safe_details,
-            "status": "error"
-        }
+        content={"error": err_msg, "detail": safe_details, "status": "error"},
     )
 
 
@@ -271,12 +272,7 @@ def serve_root():
     index_path = FRONTEND_DIR / "index.html"
     if index_path.exists():
         return FileResponse(str(index_path))
-    return {
-        "service": "Chronexa API",
-        "version": "2.0.0",
-        "status": "online",
-        "docs": "/docs"
-    }
+    return {"service": "Chronexa API", "version": "2.0.0", "status": "online", "docs": "/docs"}
 
 
 @app.get("/styles.css", include_in_schema=False)

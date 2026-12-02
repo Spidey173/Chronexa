@@ -8,6 +8,7 @@ Providers (pick with --judge):
               (e.g. Gemini's free tier: OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
                with a Google AI Studio key and --model gemini-2.5-flash)
 """
+
 import json
 import os
 import re
@@ -59,25 +60,43 @@ def _complete(provider, model, prompt):
     if provider == "claude-cli":
         return llm.ask(prompt, model=model)
     if provider == "anthropic":
-        out = _post("https://api.anthropic.com/v1/messages",
-                    {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
-                     "content-type": "application/json"},
-                    {"model": model, "max_tokens": 400, "temperature": 0,
-                     "messages": [{"role": "user", "content": prompt}]})
+        out = _post(
+            "https://api.anthropic.com/v1/messages",
+            {
+                "x-api-key": os.environ["ANTHROPIC_API_KEY"],
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            {
+                "model": model,
+                "max_tokens": 400,
+                "temperature": 0,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+        )
         return out["content"][0]["text"]
     if provider == "openai":
         base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-        out = _post(f"{base}/chat/completions",
-                    {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}", "content-type": "application/json"},
-                    {"model": model, "temperature": 0, "messages": [{"role": "user", "content": prompt}]})
+        out = _post(
+            f"{base}/chat/completions",
+            {
+                "Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}",
+                "content-type": "application/json",
+            },
+            {"model": model, "temperature": 0, "messages": [{"role": "user", "content": prompt}]},
+        )
         return out["choices"][0]["message"]["content"]
     raise ValueError(f"unknown judge provider: {provider}")
 
 
 def judge(provider, model, item, answer):
-    prompt = PROMPT.format(as_of=item["as_of"], question=item["question"], gold=item["gold_answer"],
-                           rubric="\n".join(f"{i + 1}. {r}" for i, r in enumerate(item["rubric"])),
-                           answer=answer or "(no answer)")
+    prompt = PROMPT.format(
+        as_of=item["as_of"],
+        question=item["question"],
+        gold=item["gold_answer"],
+        rubric="\n".join(f"{i + 1}. {r}" for i, r in enumerate(item["rubric"])),
+        answer=answer or "(no answer)",
+    )
     text = _complete(provider, model, prompt)
     match = re.search(r"\{.*\}", text, re.S)
     try:

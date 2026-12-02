@@ -4,6 +4,7 @@ Supports Slack, Gmail, Google Calendar, Reminders, and App Open.
 Credentials are read from per-user stored OAuth tokens or environment variables.
 MockAdapter is selected explicitly by config (INTEGRATION_MODE=mock), never as a silent fallback.
 """
+
 from abc import ABC, abstractmethod
 import base64
 from email.message import EmailMessage
@@ -18,7 +19,10 @@ from src.core.config import settings
 # ---------------------------------------------------------------------------
 class IntegrationError(Exception):
     """Base exception for external integration errors."""
-    def __init__(self, message: str, code: str = "integration_error", status_code: Optional[int] = None):
+
+    def __init__(
+        self, message: str, code: str = "integration_error", status_code: Optional[int] = None
+    ):
         super().__init__(message)
         self.code = code
         self.status_code = status_code
@@ -26,24 +30,28 @@ class IntegrationError(Exception):
 
 class IntegrationNotConfiguredError(IntegrationError):
     """Raised when required integration credentials or tokens are missing."""
+
     def __init__(self, message: str = "Integration credentials not configured"):
         super().__init__(message, code="not_configured", status_code=None)
 
 
 class IntegrationAuthError(IntegrationError):
     """Raised on 401 Unauthorized or 403 Forbidden responses."""
+
     def __init__(self, message: str, status_code: int = 401):
         super().__init__(message, code="auth_error", status_code=status_code)
 
 
 class IntegrationRateLimitError(IntegrationError):
     """Raised on 429 Too Many Requests responses."""
+
     def __init__(self, message: str, status_code: int = 429):
         super().__init__(message, code="rate_limited", status_code=status_code)
 
 
 class IntegrationAPIError(IntegrationError):
     """Raised on client (4xx) or server (5xx) API errors."""
+
     def __init__(self, message: str, status_code: Optional[int] = None, code: str = "api_error"):
         super().__init__(message, code=code, status_code=status_code)
 
@@ -53,7 +61,9 @@ class IntegrationAPIError(IntegrationError):
 # ---------------------------------------------------------------------------
 class IntegrationAdapter(ABC):
     @abstractmethod
-    def send_slack_message(self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def send_slack_message(
+        self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         pass
 
     @abstractmethod
@@ -64,7 +74,7 @@ class IntegrationAdapter(ABC):
         subject: Optional[str] = None,
         cc: Optional[List[str]] = None,
         bcc: Optional[List[str]] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         pass
 
@@ -76,7 +86,7 @@ class IntegrationAdapter(ABC):
         end: str,
         attendees: Optional[List[str]] = None,
         description: Optional[str] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         pass
 
@@ -87,12 +97,14 @@ class IntegrationAdapter(ABC):
         start: Optional[str] = None,
         end: Optional[str] = None,
         title: Optional[str] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         pass
 
     @abstractmethod
-    def create_reminder(self, text: str, due: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def create_reminder(
+        self, text: str, due: str, credentials: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         pass
 
     @abstractmethod
@@ -112,10 +124,17 @@ class MockAdapter(IntegrationAdapter):
     def clear(self) -> None:
         self.recorded_calls.clear()
 
-    def send_slack_message(self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def send_slack_message(
+        self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         record = {"action": "slack.send_message", "to": to, "text": text}
         self.recorded_calls.append(record)
-        return {"status": "success", "mode": "mock", "delivered_to": to, "message_preview": text[:50]}
+        return {
+            "status": "success",
+            "mode": "mock",
+            "delivered_to": to,
+            "message_preview": text[:50],
+        }
 
     def send_gmail(
         self,
@@ -124,11 +143,23 @@ class MockAdapter(IntegrationAdapter):
         subject: Optional[str] = None,
         cc: Optional[List[str]] = None,
         bcc: Optional[List[str]] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = {"action": "gmail.send", "to": to, "body": body, "subject": subject, "cc": cc, "bcc": bcc}
+        record = {
+            "action": "gmail.send",
+            "to": to,
+            "body": body,
+            "subject": subject,
+            "cc": cc,
+            "bcc": bcc,
+        }
         self.recorded_calls.append(record)
-        return {"status": "success", "mode": "mock", "recipients": to, "subject": subject or "(No Subject)"}
+        return {
+            "status": "success",
+            "mode": "mock",
+            "recipients": to,
+            "subject": subject or "(No Subject)",
+        }
 
     def create_calendar_event(
         self,
@@ -137,11 +168,24 @@ class MockAdapter(IntegrationAdapter):
         end: str,
         attendees: Optional[List[str]] = None,
         description: Optional[str] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = {"action": "calendar.create_event", "title": title, "start": start, "end": end, "attendees": attendees}
+        record = {
+            "action": "calendar.create_event",
+            "title": title,
+            "start": start,
+            "end": end,
+            "attendees": attendees,
+        }
         self.recorded_calls.append(record)
-        return {"status": "success", "mode": "mock", "event_id": "mock-event-123", "title": title, "start": start, "end": end}
+        return {
+            "status": "success",
+            "mode": "mock",
+            "event_id": "mock-event-123",
+            "title": title,
+            "start": start,
+            "end": end,
+        }
 
     def update_calendar_event(
         self,
@@ -149,16 +193,36 @@ class MockAdapter(IntegrationAdapter):
         start: Optional[str] = None,
         end: Optional[str] = None,
         title: Optional[str] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = {"action": "calendar.update_event", "event_id": event_id, "start": start, "end": end, "title": title}
+        record = {
+            "action": "calendar.update_event",
+            "event_id": event_id,
+            "start": start,
+            "end": end,
+            "title": title,
+        }
         self.recorded_calls.append(record)
-        return {"status": "success", "mode": "mock", "event_id": event_id, "start": start, "end": end}
+        return {
+            "status": "success",
+            "mode": "mock",
+            "event_id": event_id,
+            "start": start,
+            "end": end,
+        }
 
-    def create_reminder(self, text: str, due: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def create_reminder(
+        self, text: str, due: str, credentials: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         record = {"action": "reminder.create", "text": text, "due": due}
         self.recorded_calls.append(record)
-        return {"status": "success", "mode": "mock", "reminder_id": "mock-rem-456", "text": text, "due": due}
+        return {
+            "status": "success",
+            "mode": "mock",
+            "reminder_id": "mock-rem-456",
+            "text": text,
+            "due": due,
+        }
 
     def open_app(self, app: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         record = {"action": "app.open", "app": app}
@@ -216,7 +280,9 @@ class LiveAdapter(IntegrationAdapter):
             token = settings.SLACK_BOT_TOKEN
 
         if not token and service_name in ("gmail", "calendar"):
-            token = getattr(settings, "GOOGLE_ACCESS_TOKEN", None) or getattr(settings, "GOOGLE_CREDENTIALS", None)
+            token = getattr(settings, "GOOGLE_ACCESS_TOKEN", None) or getattr(
+                settings, "GOOGLE_CREDENTIALS", None
+            )
 
         if not token or not str(token).strip():
             raise IntegrationNotConfiguredError(
@@ -243,22 +309,19 @@ class LiveAdapter(IntegrationAdapter):
         if status in (401, 403):
             raise IntegrationAuthError(
                 f"{service_name} API authentication failed (HTTP {status}): {err_msg}",
-                status_code=status
+                status_code=status,
             )
         elif status == 429:
             raise IntegrationRateLimitError(
-                f"{service_name} API rate limit exceeded (HTTP 429): {err_msg}",
-                status_code=429
+                f"{service_name} API rate limit exceeded (HTTP 429): {err_msg}", status_code=429
             )
         elif 400 <= status < 500:
             raise IntegrationAPIError(
-                f"{service_name} API client error (HTTP {status}): {err_msg}",
-                status_code=status
+                f"{service_name} API client error (HTTP {status}): {err_msg}", status_code=status
             )
         else:
             raise IntegrationAPIError(
-                f"{service_name} API server error (HTTP {status}): {err_msg}",
-                status_code=status
+                f"{service_name} API server error (HTTP {status}): {err_msg}", status_code=status
             )
 
     def _request_json(
@@ -287,11 +350,17 @@ class LiveAdapter(IntegrationAdapter):
             self._handle_http_error(resp, service_name)
         return resp.json()
 
-    def send_slack_message(self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def send_slack_message(
+        self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         if not to or not to.strip():
-            raise IntegrationAPIError("Slack error: target channel/user 'to' must be non-empty", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Slack error: target channel/user 'to' must be non-empty", code="invalid_payload"
+            )
         if not text or not text.strip():
-            raise IntegrationAPIError("Slack error: message 'text' must be non-empty", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Slack error: message 'text' must be non-empty", code="invalid_payload"
+            )
 
         token = self._resolve_token(credentials, "slack")
         data = self._request_json(
@@ -320,10 +389,12 @@ class LiveAdapter(IntegrationAdapter):
         subject: Optional[str] = None,
         cc: Optional[List[str]] = None,
         bcc: Optional[List[str]] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not to:
-            raise IntegrationAPIError("Gmail error: recipient list 'to' must be non-empty", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Gmail error: recipient list 'to' must be non-empty", code="invalid_payload"
+            )
 
         token = self._resolve_token(credentials, "gmail")
 
@@ -352,7 +423,7 @@ class LiveAdapter(IntegrationAdapter):
             "id": data.get("id"),
             "thread_id": data.get("threadId"),
             "to": to,
-            "subject": subject or "(No Subject)"
+            "subject": subject or "(No Subject)",
         }
 
     def create_calendar_event(
@@ -362,14 +433,20 @@ class LiveAdapter(IntegrationAdapter):
         end: str,
         attendees: Optional[List[str]] = None,
         description: Optional[str] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not title or not title.strip():
-            raise IntegrationAPIError("Calendar error: event 'title' is required", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Calendar error: event 'title' is required", code="invalid_payload"
+            )
         if not start or not start.strip():
-            raise IntegrationAPIError("Calendar error: event 'start' time is required", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Calendar error: event 'start' time is required", code="invalid_payload"
+            )
         if not end or not end.strip():
-            raise IntegrationAPIError("Calendar error: event 'end' time is required", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Calendar error: event 'end' time is required", code="invalid_payload"
+            )
 
         token = self._resolve_token(credentials, "calendar")
         event_body: Dict[str, Any] = {
@@ -396,7 +473,7 @@ class LiveAdapter(IntegrationAdapter):
             "html_link": data.get("htmlLink"),
             "title": title,
             "start": start,
-            "end": end
+            "end": end,
         }
 
     def update_calendar_event(
@@ -405,10 +482,12 @@ class LiveAdapter(IntegrationAdapter):
         start: Optional[str] = None,
         end: Optional[str] = None,
         title: Optional[str] = None,
-        credentials: Optional[Dict[str, Any]] = None
+        credentials: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not event_id or not event_id.strip():
-            raise IntegrationAPIError("Calendar error: 'event_id' is required for update", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Calendar error: 'event_id' is required for update", code="invalid_payload"
+            )
 
         patch_body: Dict[str, Any] = {}
         if title is not None:
@@ -419,7 +498,10 @@ class LiveAdapter(IntegrationAdapter):
             patch_body["end"] = {"dateTime": end} if "T" in end else {"date": end}
 
         if not patch_body:
-            raise IntegrationAPIError("Calendar error: at least one field (title, start, end) must be provided to update", code="invalid_payload")
+            raise IntegrationAPIError(
+                "Calendar error: at least one field (title, start, end) must be provided to update",
+                code="invalid_payload",
+            )
 
         token = self._resolve_token(credentials, "calendar")
         data = self._request_json(
@@ -435,10 +517,12 @@ class LiveAdapter(IntegrationAdapter):
             "event_id": data.get("id"),
             "title": data.get("summary", title),
             "start": start,
-            "end": end
+            "end": end,
         }
 
-    def create_reminder(self, text: str, due: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def create_reminder(
+        self, text: str, due: str, credentials: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """Native reminders are unsupported in server/container mode."""
         return {
             "status": "unsupported",
@@ -446,7 +530,7 @@ class LiveAdapter(IntegrationAdapter):
             "action": "reminder.create",
             "text": text,
             "due": due,
-            "message": "Native reminders integration is unsupported in server mode."
+            "message": "Native reminders integration is unsupported in server mode.",
         }
 
     def open_app(self, app: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -456,7 +540,7 @@ class LiveAdapter(IntegrationAdapter):
             "mode": "live",
             "action": "app.open",
             "app": app,
-            "message": "Desktop application launching is unsupported in server mode."
+            "message": "Desktop application launching is unsupported in server mode.",
         }
 
 

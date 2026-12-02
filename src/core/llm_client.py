@@ -1,4 +1,5 @@
 """Shared LLM provider detection, environment loading, and HTTP/CLI client."""
+
 import logging
 import os
 import shutil
@@ -33,10 +34,7 @@ def is_valid_api_key(key: Optional[str]) -> bool:
         return False
     k = key.strip().lower()
     return not (
-        k.startswith("your_")
-        or k.startswith("<")
-        or k == "placeholder"
-        or "api_key_here" in k
+        k.startswith("your_") or k.startswith("<") or k == "placeholder" or "api_key_here" in k
     )
 
 
@@ -99,14 +97,12 @@ class LLMClient:
         elif self.openai_key:
             self.provider = "openai"
             self.model = model or os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-            self.base_url = os.environ.get(
-                "OPENAI_BASE_URL", "https://api.openai.com/v1"
-            ).rstrip("/")
+            self.base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip(
+                "/"
+            )
         elif self.anthropic_key:
             self.provider = "anthropic"
-            self.model = model or os.environ.get(
-                "ANTHROPIC_MODEL", "claude-3-5-haiku-20241022"
-            )
+            self.model = model or os.environ.get("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022")
         elif self.gemini_key:
             self.provider = "gemini"
             self.model = model or os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
@@ -122,10 +118,7 @@ class LLMClient:
                     text=True,
                     timeout=3,
                 )
-                if (
-                    test_p.returncode == 0
-                    and "not logged in" not in test_p.stdout.lower()
-                ):
+                if test_p.returncode == 0 and "not logged in" not in test_p.stdout.lower():
                     self.provider = "claude-cli"
                     self.model = model or os.environ.get("CLAUDE_MODEL", "haiku")
                 else:
@@ -148,9 +141,7 @@ class LLMClient:
     ) -> httpx.Response:
         """Send a synchronous JSON POST request using an injected or ephemeral httpx.Client."""
         if self._http_client is not None:
-            resp = self._http_client.post(
-                url, headers=headers, json=payload, timeout=timeout
-            )
+            resp = self._http_client.post(url, headers=headers, json=payload, timeout=timeout)
             resp.raise_for_status()
             return resp
         with httpx.Client(timeout=timeout) as client:
@@ -158,9 +149,7 @@ class LLMClient:
             resp.raise_for_status()
             return resp
 
-    def call_claude_cli(
-        self, sys_prompt: str, user_prompt: str, timeout: int = 60
-    ) -> str:
+    def call_claude_cli(self, sys_prompt: str, user_prompt: str, timeout: int = 60) -> str:
         """Execute prompt via isolated Claude Code CLI."""
         with tempfile.TemporaryDirectory() as cwd:
             proc = subprocess.run(
@@ -189,9 +178,7 @@ class LLMClient:
             raise RuntimeError(f"Claude CLI error: {proc.stderr[:200]}")
         return strip_json_fences(proc.stdout)
 
-    def call_anthropic(
-        self, sys_prompt: str, user_prompt: str, retries: int = 1
-    ) -> str:
+    def call_anthropic(self, sys_prompt: str, user_prompt: str, retries: int = 1) -> str:
         """Call Anthropic Messages API via httpx."""
         url = "https://api.anthropic.com/v1/messages"
         headers = {
@@ -221,9 +208,7 @@ class LLMClient:
                 time.sleep(2 * (attempt + 1))
         raise RuntimeError("Failed after max retries")
 
-    def call_openai(
-        self, sys_prompt: str, user_prompt: str, retries: int = 2
-    ) -> str:
+    def call_openai(self, sys_prompt: str, user_prompt: str, retries: int = 2) -> str:
         """Call OpenAI-compatible chat completions API (OpenAI or Groq) via httpx."""
         url = f"{self.base_url}/chat/completions"
         auth_key = self.groq_key if self.provider == "groq" else self.openai_key
@@ -264,9 +249,7 @@ class LLMClient:
                     time.sleep(min(4.0, wait_s))
                     continue
                 if attempt == retries - 1:
-                    raise RuntimeError(
-                        f"{self.provider} API HTTP {status_code} error"
-                    ) from e
+                    raise RuntimeError(f"{self.provider} API HTTP {status_code} error") from e
                 time.sleep(2 * (attempt + 1))
             except (httpx.RequestError, ValueError, KeyError, IndexError, TypeError) as e:
                 if attempt == retries - 1:
@@ -274,9 +257,7 @@ class LLMClient:
                 time.sleep(2 * (attempt + 1))
         raise RuntimeError("Failed after max retries")
 
-    def call_gemini(
-        self, sys_prompt: str, user_prompt: str, retries: int = 1
-    ) -> str:
+    def call_gemini(self, sys_prompt: str, user_prompt: str, retries: int = 1) -> str:
         """Call Google Gemini GenerativeModel API."""
         model = self._genai.GenerativeModel(
             self.model,
@@ -292,11 +273,7 @@ class LLMClient:
                 return resp.text
             except Exception as e:
                 err_str = str(e)
-                if (
-                    "429" in err_str
-                    or "quota" in err_str.lower()
-                    or "ResourceExhausted" in err_str
-                ):
+                if "429" in err_str or "quota" in err_str.lower() or "ResourceExhausted" in err_str:
                     if attempt == retries - 1:
                         raise e
                     time.sleep(15 + (attempt * 5))

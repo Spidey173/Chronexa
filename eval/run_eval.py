@@ -15,6 +15,7 @@ Computes Recall@5, Recall@10, Recall@20, MRR, and Found None@20 identically acro
 Separately evaluates generator context tradeoff (top 8 vs top 10 vs top 12).
 Evaluates end-to-end answer accuracy using score_memory.py rules.
 """
+
 import argparse
 import json
 import math
@@ -68,19 +69,27 @@ class EvaluationRunner:
             self.dense_retrievers[model_name] = d
         return self.dense_retrievers[model_name]
 
-    def get_reranker(self, model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2") -> CrossEncoderReranker:
+    def get_reranker(
+        self, model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    ) -> CrossEncoderReranker:
         if model_name not in self.rerankers:
-            self.rerankers[model_name] = CrossEncoderReranker(model_name=model_name, threads=4, batch_size=40)
+            self.rerankers[model_name] = CrossEncoderReranker(
+                model_name=model_name, threads=4, batch_size=40
+            )
         return self.rerankers[model_name]
 
-    def _fuse_rrf(self, list_of_hit_lists: List[List[Tuple[records_lib.Unit, float]]], k: int = 60) -> List[Tuple[records_lib.Unit, float]]:
+    def _fuse_rrf(
+        self, list_of_hit_lists: List[List[Tuple[records_lib.Unit, float]]], k: int = 60
+    ) -> List[Tuple[records_lib.Unit, float]]:
         scores = {}
         umap = {}
         for hit_list in list_of_hit_lists:
             for rank, (u, _) in enumerate(hit_list, 1):
                 scores[u.id] = scores.get(u.id, 0.0) + 1.0 / (k + rank)
                 umap[u.id] = u
-        fused = sorted([(umap[uid], sc) for uid, sc in scores.items()], key=lambda x: x[1], reverse=True)
+        fused = sorted(
+            [(umap[uid], sc) for uid, sc in scores.items()], key=lambda x: x[1], reverse=True
+        )
         return fused
 
     def retrieve(
@@ -93,7 +102,7 @@ class EvaluationRunner:
         dense_model: str = "BAAI/bge-small-en-v1.5",
         reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2",
         rerank_pool: int = 40,
-        use_synonyms: bool = True
+        use_synonyms: bool = True,
     ) -> Tuple[List[Tuple[records_lib.Unit, float]], List[Tuple[records_lib.Unit, float]], int]:
         """Executes retrieval for a query.
 
@@ -122,14 +131,35 @@ class EvaluationRunner:
 
         elif config == "hybrid_rrf":
             dense = self.get_dense_retriever(dense_model)
-            r = HybridRetriever(dense_retriever=dense, enable_dense=True, model_name=dense_model, use_synonyms=use_synonyms, use_legacy_regex=False)
-            hits = r.search(query, visible_units, top_k=top_k, rrf_k=60, bm25_weight=1.0, dense_weight=1.0)
+            r = HybridRetriever(
+                dense_retriever=dense,
+                enable_dense=True,
+                model_name=dense_model,
+                use_synonyms=use_synonyms,
+                use_legacy_regex=False,
+            )
+            hits = r.search(
+                query, visible_units, top_k=top_k, rrf_k=60, bm25_weight=1.0, dense_weight=1.0
+            )
             return hits, hits, 0
 
         elif config == "hybrid_rrf_rerank":
             dense = self.get_dense_retriever(dense_model)
-            r = HybridRetriever(dense_retriever=dense, enable_dense=True, model_name=dense_model, use_synonyms=use_synonyms, use_legacy_regex=False)
-            candidates = r.search(query, visible_units, top_k=min(rerank_pool, len(visible_units)), rrf_k=60, bm25_weight=1.0, dense_weight=1.0)
+            r = HybridRetriever(
+                dense_retriever=dense,
+                enable_dense=True,
+                model_name=dense_model,
+                use_synonyms=use_synonyms,
+                use_legacy_regex=False,
+            )
+            candidates = r.search(
+                query,
+                visible_units,
+                top_k=min(rerank_pool, len(visible_units)),
+                rrf_k=60,
+                bm25_weight=1.0,
+                dense_weight=1.0,
+            )
             reranker = self.get_reranker(reranker_model)
             reranked_pool = reranker.rerank(query, candidates, top_k=None)
             return reranked_pool[:top_k], reranked_pool, 0
@@ -139,14 +169,22 @@ class EvaluationRunner:
             decomp = decompose_query(query, as_of_str)
             sub_queries = decomp.get("sub_queries", [query])
             dense = self.get_dense_retriever(dense_model)
-            r = HybridRetriever(dense_retriever=dense, enable_dense=True, model_name=dense_model, use_synonyms=use_synonyms, use_legacy_regex=False)
-            
+            r = HybridRetriever(
+                dense_retriever=dense,
+                enable_dense=True,
+                model_name=dense_model,
+                use_synonyms=use_synonyms,
+                use_legacy_regex=False,
+            )
+
             sub_hit_lists = []
             for sq in sub_queries:
-                sq_hits = r.search(sq, visible_units, top_k=min(rerank_pool, len(visible_units)), rrf_k=60)
+                sq_hits = r.search(
+                    sq, visible_units, top_k=min(rerank_pool, len(visible_units)), rrf_k=60
+                )
                 sub_hit_lists.append(sq_hits)
             fused_candidates = self._fuse_rrf(sub_hit_lists, k=60)[:rerank_pool]
-            
+
             reranker = self.get_reranker(reranker_model)
             reranked_pool = reranker.rerank(query, fused_candidates, top_k=None)
             return reranked_pool[:top_k], reranked_pool, llm_calls
@@ -156,23 +194,36 @@ class EvaluationRunner:
             decomp = decompose_query(query, as_of_str)
             sub_queries = decomp.get("sub_queries", [query])
             dense = self.get_dense_retriever(dense_model)
-            r = HybridRetriever(dense_retriever=dense, enable_dense=True, model_name=dense_model, use_synonyms=(use_synonyms and config != "synonyms_disabled"), use_legacy_regex=False)
-            
+            r = HybridRetriever(
+                dense_retriever=dense,
+                enable_dense=True,
+                model_name=dense_model,
+                use_synonyms=(use_synonyms and config != "synonyms_disabled"),
+                use_legacy_regex=False,
+            )
+
             # Hop 1
             sub_hit_lists = []
             for sq in sub_queries:
-                sq_hits = r.search(sq, visible_units, top_k=min(rerank_pool, len(visible_units)), rrf_k=60)
+                sq_hits = r.search(
+                    sq, visible_units, top_k=min(rerank_pool, len(visible_units)), rrf_k=60
+                )
                 sub_hit_lists.append(sq_hits)
             hop1_fused = self._fuse_rrf(sub_hit_lists, k=60)
-            
+
             # Hop 2 proposal
             llm_calls += 1
             hop2 = propose_hop2_query(query, as_of_str, hop1_fused)
             all_lists = [hop1_fused]
             target_dates = []
-            
+
             if hop2.get("needs_hop2") and hop2.get("follow_up_query"):
-                h2_hits = r.search(hop2["follow_up_query"], visible_units, top_k=min(rerank_pool, len(visible_units)), rrf_k=60)
+                h2_hits = r.search(
+                    hop2["follow_up_query"],
+                    visible_units,
+                    top_k=min(rerank_pool, len(visible_units)),
+                    rrf_k=60,
+                )
                 all_lists.append(h2_hits)
                 if hop2.get("target_date"):
                     target_dates.append(hop2["target_date"])
@@ -185,7 +236,7 @@ class EvaluationRunner:
                         target_dates.append(qd)
 
             fused_pool = self._fuse_rrf(all_lists, k=60)[:rerank_pool]
-            
+
             if target_dates and config in ("+date_handling", "synonyms_disabled"):
                 fused_pool = apply_date_boost(fused_pool, target_dates, boost_weight=0.25)
 
@@ -207,20 +258,21 @@ class EvaluationRunner:
         dense_model: str = "BAAI/bge-small-en-v1.5",
         reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2",
         rerank_pool: int = 40,
-        use_synonyms: bool = True
+        use_synonyms: bool = True,
     ) -> Dict[str, Any]:
         answers = {}
         candidate_ranks_by_q = {}
         generator = None
         if generate_answers:
             from src.generation.generator import AnswerGenerator
+
             generator = AnswerGenerator()
 
         total_llm_calls = 0
         context_tradeoff = {
             8: {"covered": 0, "chars": 0, "tokens": 0},
             10: {"covered": 0, "chars": 0, "tokens": 0},
-            12: {"covered": 0, "chars": 0, "tokens": 0}
+            12: {"covered": 0, "chars": 0, "tokens": 0},
         }
         scored_q_count = 0
 
@@ -243,7 +295,7 @@ class EvaluationRunner:
                 dense_model=dense_model,
                 reranker_model=reranker_model,
                 rerank_pool=rerank_pool,
-                use_synonyms=use_synonyms
+                use_synonyms=use_synonyms,
             )
             total_llm_calls += calls
 
@@ -253,14 +305,22 @@ class EvaluationRunner:
 
             # Evaluate context tradeoff for generator at top 8, top 10, top 12
             groups = item.get("needed", [])
-            is_scored = bool(groups if item.get("retrieval_scored", item.get("answerable", True)) else [])
+            is_scored = bool(
+                groups if item.get("retrieval_scored", item.get("answerable", True)) else []
+            )
             if is_scored:
                 scored_q_count += 1
                 for cutoff in (8, 10, 12):
                     top_slice = all_cands[:cutoff]
                     top_ids = {u.id for u, _ in top_slice}
                     top_recs = {self.ctx["record_of"].get(u.id, u.id) for u, _ in top_slice}
-                    all_met = all(any(m in top_ids or (m not in self.ctx["record_of"] and m in top_recs) for m in g) for g in groups)
+                    all_met = all(
+                        any(
+                            m in top_ids or (m not in self.ctx["record_of"] and m in top_recs)
+                            for m in g
+                        )
+                        for g in groups
+                    )
                     if all_met:
                         context_tradeoff[cutoff]["covered"] += 1
                     tot_chars = sum(len(u.text) for u, _ in top_slice)
@@ -284,7 +344,7 @@ class EvaluationRunner:
                 "answer": ans_text,
                 "sources": sources,
                 "retrieved": retrieved_ids,
-                "abstained": abstained
+                "abstained": abstained,
             }
 
         elapsed = time.time() - start_time
@@ -303,8 +363,16 @@ class EvaluationRunner:
                     lenient_pt = POINTS.get(verdict, 0.0)
                     ans_strict_scores.append(strict_pt)
                     ans_lenient_scores.append(lenient_pt)
-            strict_acc = round(sum(ans_strict_scores) / len(ans_strict_scores), 4) if ans_strict_scores else 0.0
-            lenient_acc = round(sum(ans_lenient_scores) / len(ans_lenient_scores), 4) if ans_lenient_scores else 0.0
+            strict_acc = (
+                round(sum(ans_strict_scores) / len(ans_strict_scores), 4)
+                if ans_strict_scores
+                else 0.0
+            )
+            lenient_acc = (
+                round(sum(ans_lenient_scores) / len(ans_lenient_scores), 4)
+                if ans_lenient_scores
+                else 0.0
+            )
         else:
             strict_acc = None
             lenient_acc = None
@@ -321,16 +389,18 @@ class EvaluationRunner:
                         rank_val = c_ranks.get(uid)
                         unit_ranks[uid] = f"#{rank_val}" if rank_val else ">pool"
 
-                failures.append({
-                    "id": q["id"],
-                    "category": q.get("category", "unknown"),
-                    "question": q["question"],
-                    "recall_unit@10": item_res.get("recall_unit@10", 0.0),
-                    "first_rank": item_res.get("first_rank"),
-                    "needed": needed_info,
-                    "needed_ranks": unit_ranks,
-                    "retrieved_top5": answers[q["id"]]["retrieved"][:5]
-                })
+                failures.append(
+                    {
+                        "id": q["id"],
+                        "category": q.get("category", "unknown"),
+                        "question": q["question"],
+                        "recall_unit@10": item_res.get("recall_unit@10", 0.0),
+                        "first_rank": item_res.get("first_rank"),
+                        "needed": needed_info,
+                        "needed_ranks": unit_ranks,
+                        "retrieved_top5": answers[q["id"]]["retrieved"][:5],
+                    }
+                )
 
         # Calculate context tradeoff stats
         context_stats = {}
@@ -339,7 +409,7 @@ class EvaluationRunner:
                 context_stats[cutoff] = {
                     "coverage": round(context_tradeoff[cutoff]["covered"] / scored_q_count, 4),
                     "avg_chars": round(context_tradeoff[cutoff]["chars"] / scored_q_count),
-                    "avg_tokens": round(context_tradeoff[cutoff]["tokens"] / scored_q_count)
+                    "avg_tokens": round(context_tradeoff[cutoff]["tokens"] / scored_q_count),
                 }
 
         return {
@@ -363,7 +433,7 @@ class EvaluationRunner:
             "answer_lenient_acc": lenient_acc,
             "context_stats": context_stats,
             "failures": failures,
-            "by_category": summary.get("by_category", {})
+            "by_category": summary.get("by_category", {}),
         }
 
 
@@ -378,7 +448,11 @@ def append_to_results_md(record: Dict[str, Any]):
         with open(RESULTS_MD, "w", encoding="utf-8") as f:
             f.write(header)
 
-    ans_str = f"{record['answer_strict_acc']:.1%}" if record.get('answer_strict_acc') is not None else "N/A"
+    ans_str = (
+        f"{record['answer_strict_acc']:.1%}"
+        if record.get("answer_strict_acc") is not None
+        else "N/A"
+    )
     row = (
         f"| {record['split']} | {record['dataset']} | `{record['config']}` | {record['n_total']} | "
         f"{record['complete_unit@5']:.1%} | {record['complete_unit@10']:.1%} | {record.get('complete_unit@20', 0.0):.1%} | {record['mrr']:.4f} | "
@@ -390,13 +464,37 @@ def append_to_results_md(record: Dict[str, Any]):
 
 def main():
     parser = argparse.ArgumentParser(description="Chronexa Evaluation Runner")
-    parser.add_argument("--config", default="phase4_ablation",
-                        choices=["v2_baseline", "bm25_only", "dense_only", "hybrid_rrf", "hybrid_rrf_rerank",
-                                 "+decomposition", "+decomposition+2hop", "+date_handling", "synonyms_disabled",
-                                 "compare_all_dev", "phase4_ablation"])
-    parser.add_argument("--split", default="dev", choices=["dev", "holdout", "both"], help="Dataset split to evaluate")
-    parser.add_argument("--mode", default="paraphrases", choices=["paraphrases", "original", "both"])
-    parser.add_argument("--offline", action="store_true", help="Force offline retrieval (no external LLM decomposition)")
+    parser.add_argument(
+        "--config",
+        default="phase4_ablation",
+        choices=[
+            "v2_baseline",
+            "bm25_only",
+            "dense_only",
+            "hybrid_rrf",
+            "hybrid_rrf_rerank",
+            "+decomposition",
+            "+decomposition+2hop",
+            "+date_handling",
+            "synonyms_disabled",
+            "compare_all_dev",
+            "phase4_ablation",
+        ],
+    )
+    parser.add_argument(
+        "--split",
+        default="dev",
+        choices=["dev", "holdout", "both"],
+        help="Dataset split to evaluate",
+    )
+    parser.add_argument(
+        "--mode", default="paraphrases", choices=["paraphrases", "original", "both"]
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Force offline retrieval (no external LLM decomposition)",
+    )
     parser.add_argument("--dense-model", default="BAAI/bge-small-en-v1.5")
     parser.add_argument("--rerank-model", default="Xenova/ms-marco-MiniLM-L-6-v2")
     parser.add_argument("--rerank-pool", type=int, default=40)
@@ -409,9 +507,23 @@ def main():
     runner = EvaluationRunner()
 
     if args.config == "compare_all_dev":
-        configs_to_run = ["v2_baseline", "bm25_only", "dense_only", "hybrid_rrf", "hybrid_rrf_rerank"]
+        configs_to_run = [
+            "v2_baseline",
+            "bm25_only",
+            "dense_only",
+            "hybrid_rrf",
+            "hybrid_rrf_rerank",
+        ]
     elif args.config == "phase4_ablation":
-        configs_to_run = ["v2_baseline", "hybrid_rrf", "hybrid_rrf_rerank", "+decomposition", "+decomposition+2hop", "+date_handling", "synonyms_disabled"]
+        configs_to_run = [
+            "v2_baseline",
+            "hybrid_rrf",
+            "hybrid_rrf_rerank",
+            "+decomposition",
+            "+decomposition+2hop",
+            "+date_handling",
+            "synonyms_disabled",
+        ]
     else:
         configs_to_run = [args.config]
 
@@ -428,7 +540,9 @@ def main():
             questions = [json.loads(line) for line in f if line.strip()]
 
         print("\n================================================================================")
-        print(f" EVALUATION ON [{split_name.upper()}] [{ds_name.upper()}] (Total: {len(questions)} questions)")
+        print(
+            f" EVALUATION ON [{split_name.upper()}] [{ds_name.upper()}] (Total: {len(questions)} questions)"
+        )
         print("================================================================================")
 
         for cfg in configs_to_run:
@@ -440,13 +554,17 @@ def main():
                 dense_model=args.dense_model,
                 reranker_model=args.rerank_model,
                 rerank_pool=args.rerank_pool,
-                use_synonyms=(cfg != "synonyms_disabled")
+                use_synonyms=(cfg != "synonyms_disabled"),
             )
             res["split"] = split_name
             res["dataset"] = ds_name
             append_to_results_md(res)
 
-            ans_str = f"Strict={res['answer_strict_acc']:.1%}, Lenient={res['answer_lenient_acc']:.1%}" if res.get('answer_strict_acc') is not None else "N/A"
+            ans_str = (
+                f"Strict={res['answer_strict_acc']:.1%}, Lenient={res['answer_lenient_acc']:.1%}"
+                if res.get("answer_strict_acc") is not None
+                else "N/A"
+            )
             print(f"Results for {cfg}:")
             print(f"  Recall@5:        {res['complete_unit@5']:.1%}")
             print(f"  Recall@10:       {res['complete_unit@10']:.1%}")
@@ -454,18 +572,26 @@ def main():
             print(f"  MRR:             {res['mrr']:.4f}")
             print(f"  Found None@20:   {res['found_none@20']:.1%}")
             print(f"  Forbidden@10:    {res['forbidden@10']}")
-            print(f"  Latency/Q:       {res['latency_ms']:.1f}ms (LLM calls: {res['llm_calls_per_q']}/q)")
+            print(
+                f"  Latency/Q:       {res['latency_ms']:.1f}ms (LLM calls: {res['llm_calls_per_q']}/q)"
+            )
             print(f"  Answer Acc:      {ans_str}")
 
             if res.get("context_stats"):
                 cs = res["context_stats"]
-                print(f"  Context Tradeoff: Top8={cs[8]['coverage']:.1%} ({cs[8]['avg_tokens']} tok) | Top10={cs[10]['coverage']:.1%} ({cs[10]['avg_tokens']} tok) | Top12={cs[12]['coverage']:.1%} ({cs[12]['avg_tokens']} tok)")
+                print(
+                    f"  Context Tradeoff: Top8={cs[8]['coverage']:.1%} ({cs[8]['avg_tokens']} tok) | Top10={cs[10]['coverage']:.1%} ({cs[10]['avg_tokens']} tok) | Top12={cs[12]['coverage']:.1%} ({cs[12]['avg_tokens']} tok)"
+                )
 
             if res["failures"]:
                 print(f"  Failures @10 ({len(res['failures'])} / {len(questions)} missed):")
                 for fail in res["failures"]:
-                    ranks_detail = ", ".join(f"{uid}: {r}" for uid, r in fail.get("needed_ranks", {}).items())
-                    print(f"   * {fail['id']} [{fail['category']}]: \"{fail['question']}\" -> recall@10={fail['recall_unit@10']:.1f} | ranks: [{ranks_detail}]")
+                    ranks_detail = ", ".join(
+                        f"{uid}: {r}" for uid, r in fail.get("needed_ranks", {}).items()
+                    )
+                    print(
+                        f'   * {fail["id"]} [{fail["category"]}]: "{fail["question"]}" -> recall@10={fail["recall_unit@10"]:.1f} | ranks: [{ranks_detail}]'
+                    )
 
 
 if __name__ == "__main__":

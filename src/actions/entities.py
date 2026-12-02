@@ -3,6 +3,7 @@
 Maps natural language names, channels, and event references to their
 canonical IDs from data/connectors (Slack, Calendar, Gmail).
 """
+
 from __future__ import annotations
 
 import json
@@ -109,7 +110,9 @@ class EntityResolver:
             return False
         if ("email" in c_low or "mail" in c_low) and len(cands_email) == 1:
             return False
-        total = len({u.get("id") for u in cands_slack}) + len({e for _, e in cands_email if not any(u.get("email") == e for u in cands_slack)})
+        total = len({u.get("id") for u in cands_slack}) + len(
+            {e for _, e in cands_email if not any(u.get("email") == e for u in cands_slack)}
+        )
         return total > 1
 
     def resolve_slack_user(self, name: str, context: str = "") -> Optional[str]:
@@ -135,7 +138,11 @@ class EntityResolver:
         clean_norm = clean.replace(" ", "-")
         for c in self.channels:
             c_name = c.get("name", "").lower().strip()
-            if clean == c_name or clean_norm == c_name or clean.replace("-", " ") == c_name.replace("-", " "):
+            if (
+                clean == c_name
+                or clean_norm == c_name
+                or clean.replace("-", " ") == c_name.replace("-", " ")
+            ):
                 return c["id"]
         return None
 
@@ -177,7 +184,7 @@ class EntityResolver:
     def format_entities_for_prompt(self) -> str:
         """Dynamically builds the KNOWN ENTITIES block from actual indexed data."""
         lines = ["KNOWN ENTITIES:"]
-        
+
         # Slack Users
         lines.append("- Slack Users:")
         for u in self.users:
@@ -189,7 +196,7 @@ class EntityResolver:
             title = u.get("profile", {}).get("title", "")
             title_str = f" ({title})" if title else ""
             lines.append(f"  - {real}{handle_str}{title_str}: {uid} ({email})")
-            
+
         # Slack Channels
         lines.append("- Slack Channels:")
         for c in self.channels:
@@ -198,7 +205,7 @@ class EntityResolver:
             purpose = c.get("purpose", {}).get("value", "")
             purp_str = f" ({purpose})" if purpose else ""
             lines.append(f"  - #{name}: {cid}{purp_str}")
-            
+
         # External Contacts
         slack_emails = {u.get("email", "").lower() for u in self.users if u.get("email")}
         lines.append("- External Contacts:")
@@ -208,7 +215,7 @@ class EntityResolver:
                 if email not in seen_ext:
                     seen_ext.add(email)
                     lines.append(f"  - {name.title()}: {email} (contact via Email, NOT in Slack)")
-                    
+
         # Calendar Events
         lines.append("- Known Calendar Events:")
         for ev in self.events:
@@ -219,5 +226,5 @@ class EntityResolver:
             status = ev.get("status", "")
             status_str = f", status: {status}" if status and status != "confirmed" else ""
             lines.append(f"  - {summary}: event_id {eid} ({st} to {en}{status_str})")
-            
+
         return "\n".join(lines)

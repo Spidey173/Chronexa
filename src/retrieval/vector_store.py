@@ -1,4 +1,5 @@
 """Vector Store repository interface and FAISS disk-backed persistent implementation."""
+
 from __future__ import annotations
 
 import json
@@ -12,6 +13,7 @@ import numpy as np
 
 try:
     import faiss
+
     HAS_FAISS = True
 except ImportError:
     faiss = None
@@ -28,7 +30,12 @@ class VectorStoreRepository(ABC):
     """Abstract repository interface for persistent embedding/vector storage."""
 
     @abstractmethod
-    def add(self, hashes: List[str], vectors: np.ndarray, metadata: Optional[List[Dict[str, Any]]] = None) -> None:
+    def add(
+        self,
+        hashes: List[str],
+        vectors: np.ndarray,
+        metadata: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
         """Adds normalized vectors and their content hashes to the store."""
         pass
 
@@ -112,11 +119,20 @@ class FaissVectorStore(VectorStoreRepository):
                 if len(hashes) == len(vectors) and len(hashes) > 0:
                     self.add(hashes, vectors)
                     self.save()
-                    logger.info("Migrated %d legacy embeddings to persistent FAISS index at %s", len(hashes), self.index_path)
+                    logger.info(
+                        "Migrated %d legacy embeddings to persistent FAISS index at %s",
+                        len(hashes),
+                        self.index_path,
+                    )
             except Exception as e:
                 logger.warning("Legacy FAISS migration skipped: %s", e)
 
-    def add(self, hashes: List[str], vectors: np.ndarray, metadata: Optional[List[Dict[str, Any]]] = None) -> None:
+    def add(
+        self,
+        hashes: List[str],
+        vectors: np.ndarray,
+        metadata: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
         if len(hashes) == 0:
             return
         vecs = np.ascontiguousarray(vectors, dtype=np.float32)
@@ -226,7 +242,9 @@ class FaissVectorStore(VectorStoreRepository):
                         try:
                             self._vectors_cache[h] = self.index.reconstruct(i)
                         except Exception:
-                            logger.debug("Could not reconstruct vector at index %d from FAISS store.", i)
+                            logger.debug(
+                                "Could not reconstruct vector at index %d from FAISS store.", i
+                            )
             return True
         except Exception as e:
             logger.warning("Could not load FAISS index from disk: %s", e)

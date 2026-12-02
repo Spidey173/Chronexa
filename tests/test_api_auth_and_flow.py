@@ -4,6 +4,7 @@
 - State machine edge cases: double approval, approval of rejected, execution of rejected
 - Assertion on state changes (DB rows in action_proposals, AuditLog entries with user_id)
 """
+
 import uuid
 import pytest
 
@@ -33,7 +34,7 @@ def users(db_session):
             email=email,
             hashed_password=get_password_hash("password123"),
             role=r,
-            oauth_tokens={"slack_token": "xoxb-test-token"}
+            oauth_tokens={"slack_token": "xoxb-test-token"},
         )
         db_session.add(u)
         user_dict[r] = u
@@ -71,11 +72,15 @@ def test_auth_failures_bad_token(client):
 
 def test_auth_failures_wrong_role_viewer_cannot_approve(client, users):
     viewer = users["viewer"]
-    viewer_token = create_access_token({"sub": viewer.id, "email": viewer.email, "role": viewer.role})
+    viewer_token = create_access_token(
+        {"sub": viewer.id, "email": viewer.email, "role": viewer.role}
+    )
     viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
 
     # Viewer can propose
-    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers)
+    res_prop = client.post(
+        "/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers
+    )
     assert res_prop.status_code == 200
     prop_id = res_prop.json()["id"]
 
@@ -87,7 +92,9 @@ def test_auth_failures_wrong_role_viewer_cannot_approve(client, users):
 
 def test_full_propose_approve_execute_flow_with_state_assertions(client, users, db_session):
     operator = users["operator"]
-    op_token = create_access_token({"sub": operator.id, "email": operator.email, "role": operator.role})
+    op_token = create_access_token(
+        {"sub": operator.id, "email": operator.email, "role": operator.role}
+    )
     op_headers = {"Authorization": f"Bearer {op_token}"}
 
     # 1. Propose Action
@@ -107,10 +114,11 @@ def test_full_propose_approve_execute_flow_with_state_assertions(client, users, 
     assert db_prop.command == command_text
 
     # Assert propose written to audit log with operator user_id
-    audit_propose = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "propose"
-    ).first()
+    audit_propose = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.resource_id == prop_id, AuditLog.action == "propose")
+        .first()
+    )
     assert audit_propose is not None
     assert audit_propose.user_id == operator.id
 
@@ -127,24 +135,28 @@ def test_full_propose_approve_execute_flow_with_state_assertions(client, users, 
     assert len(db_prop_after.execution_result) > 0
 
     # Assert approve and execute entries written to audit log
-    audit_approve = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "approve"
-    ).first()
+    audit_approve = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.resource_id == prop_id, AuditLog.action == "approve")
+        .first()
+    )
     assert audit_approve is not None
     assert audit_approve.user_id == operator.id
 
-    audit_execute = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "execute"
-    ).first()
+    audit_execute = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.resource_id == prop_id, AuditLog.action == "execute")
+        .first()
+    )
     assert audit_execute is not None
     assert audit_execute.user_id == operator.id
 
 
 def test_state_machine_double_approval_rejected(client, users, db_session):
     operator = users["operator"]
-    op_token = create_access_token({"sub": operator.id, "email": operator.email, "role": operator.role})
+    op_token = create_access_token(
+        {"sub": operator.id, "email": operator.email, "role": operator.role}
+    )
     op_headers = {"Authorization": f"Bearer {op_token}"}
 
     # Propose
@@ -163,11 +175,15 @@ def test_state_machine_double_approval_rejected(client, users, db_session):
 
 def test_state_machine_rejected_cannot_be_approved_or_executed(client, users, db_session):
     operator = users["operator"]
-    op_token = create_access_token({"sub": operator.id, "email": operator.email, "role": operator.role})
+    op_token = create_access_token(
+        {"sub": operator.id, "email": operator.email, "role": operator.role}
+    )
     op_headers = {"Authorization": f"Bearer {op_token}"}
 
     # Propose
-    res_prop = client.post("/actions/propose", json={"command": "Open Terminal"}, headers=op_headers)
+    res_prop = client.post(
+        "/actions/propose", json={"command": "Open Terminal"}, headers=op_headers
+    )
     prop_id = res_prop.json()["id"]
 
     # Reject -> 200
@@ -181,10 +197,11 @@ def test_state_machine_rejected_cannot_be_approved_or_executed(client, users, db
     assert p.status == "rejected"
 
     # Assert reject logged in audit_log
-    audit_rej = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "reject"
-    ).first()
+    audit_rej = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.resource_id == prop_id, AuditLog.action == "reject")
+        .first()
+    )
     assert audit_rej is not None
     assert audit_rej.user_id == operator.id
 
@@ -220,8 +237,12 @@ def test_role_update_requires_admin_and_logs_audit(client, users, db_session):
     operator = users["operator"]
     admin = users["admin"]
 
-    viewer_token = create_access_token({"sub": viewer.id, "email": viewer.email, "role": viewer.role})
-    op_token = create_access_token({"sub": operator.id, "email": operator.email, "role": operator.role})
+    viewer_token = create_access_token(
+        {"sub": viewer.id, "email": viewer.email, "role": viewer.role}
+    )
+    op_token = create_access_token(
+        {"sub": operator.id, "email": operator.email, "role": operator.role}
+    )
     admin_token = create_access_token({"sub": admin.id, "email": admin.email, "role": admin.role})
 
     # Unauthenticated -> 401
@@ -286,12 +307,22 @@ def test_get_action_proposal_requires_auth_and_ownership_or_role(client, users, 
     db_session.commit()
     db_session.refresh(other_viewer)
 
-    viewer_headers = {"Authorization": f"Bearer {create_access_token({'sub': viewer.id, 'email': viewer.email, 'role': viewer.role})}"}
-    other_headers = {"Authorization": f"Bearer {create_access_token({'sub': other_viewer.id, 'email': other_viewer.email, 'role': other_viewer.role})}"}
-    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
-    admin_headers = {"Authorization": f"Bearer {create_access_token({'sub': admin.id, 'email': admin.email, 'role': admin.role})}"}
+    viewer_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': viewer.id, 'email': viewer.email, 'role': viewer.role})}"
+    }
+    other_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': other_viewer.id, 'email': other_viewer.email, 'role': other_viewer.role})}"
+    }
+    op_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"
+    }
+    admin_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': admin.id, 'email': admin.email, 'role': admin.role})}"
+    }
 
-    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers)
+    res_prop = client.post(
+        "/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers
+    )
     assert res_prop.status_code == 200
     prop_id = res_prop.json()["id"]
 
@@ -324,11 +355,19 @@ def test_reject_action_requires_ownership_or_operator(client, users, db_session)
     db_session.commit()
     db_session.refresh(other_viewer)
 
-    viewer_headers = {"Authorization": f"Bearer {create_access_token({'sub': viewer.id, 'email': viewer.email, 'role': viewer.role})}"}
-    other_headers = {"Authorization": f"Bearer {create_access_token({'sub': other_viewer.id, 'email': other_viewer.email, 'role': other_viewer.role})}"}
-    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+    viewer_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': viewer.id, 'email': viewer.email, 'role': viewer.role})}"
+    }
+    other_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': other_viewer.id, 'email': other_viewer.email, 'role': other_viewer.role})}"
+    }
+    op_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"
+    }
 
-    res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers)
+    res_prop = client.post(
+        "/actions/propose", json={"command": "Open Figma"}, headers=viewer_headers
+    )
     prop_id = res_prop.json()["id"]
 
     # Wrong user (another viewer) cannot reject -> 403
@@ -338,7 +377,9 @@ def test_reject_action_requires_ownership_or_operator(client, users, db_session)
     assert client.post(f"/actions/{prop_id}/reject", headers=viewer_headers).status_code == 200
 
     # Operator can reject another proposal -> 200
-    res_prop2 = client.post("/actions/propose", json={"command": "Open Slack"}, headers=viewer_headers)
+    res_prop2 = client.post(
+        "/actions/propose", json={"command": "Open Slack"}, headers=viewer_headers
+    )
     prop_id2 = res_prop2.json()["id"]
     assert client.post(f"/actions/{prop_id2}/reject", headers=op_headers).status_code == 200
 
@@ -358,7 +399,9 @@ def test_unauthenticated_query_and_api_action_blocked_unless_demo_mode(client, m
     with caplog.at_level("WARNING"):
         res_act = client.post("/api/action", json={"command": "Open Figma"})
         assert res_act.status_code == 200
-        res_q = client.post("/api/search", json={"query": "launch date", "mode": "bm25", "top_k": 2})
+        res_q = client.post(
+            "/api/search", json={"query": "launch date", "mode": "bm25", "top_k": 2}
+        )
         assert res_q.status_code == 200
     assert any("DEMO_MODE=true" in rec.message for rec in caplog.records)
 
@@ -368,7 +411,9 @@ def test_concurrent_approve_executes_exactly_once(client, users, db_session):
     from src.db.models import ActionExecution
 
     operator = users["operator"]
-    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+    op_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"
+    }
 
     res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=op_headers)
     assert res_prop.status_code == 200
@@ -385,17 +430,25 @@ def test_concurrent_approve_executes_exactly_once(client, users, db_session):
     assert status_codes.count(409) == 4
 
     db_session.expire_all()
-    approve_logs = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "approve",
-    ).all()
-    execute_logs = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "execute",
-    ).all()
-    exec_records = db_session.query(ActionExecution).filter(
-        ActionExecution.proposal_id == prop_id
-    ).all()
+    approve_logs = (
+        db_session.query(AuditLog)
+        .filter(
+            AuditLog.resource_id == prop_id,
+            AuditLog.action == "approve",
+        )
+        .all()
+    )
+    execute_logs = (
+        db_session.query(AuditLog)
+        .filter(
+            AuditLog.resource_id == prop_id,
+            AuditLog.action == "execute",
+        )
+        .all()
+    )
+    exec_records = (
+        db_session.query(ActionExecution).filter(ActionExecution.proposal_id == prop_id).all()
+    )
 
     assert len(approve_logs) == 1
     assert len(execute_logs) == 1
@@ -408,7 +461,9 @@ def test_execute_proposal_background_idempotent_retry(client, users, db_session)
     from src.db.models import ActionExecution
 
     operator = users["operator"]
-    op_headers = {"Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"}
+    op_headers = {
+        "Authorization": f"Bearer {create_access_token({'sub': operator.id, 'email': operator.email, 'role': operator.role})}"
+    }
 
     res_prop = client.post("/actions/propose", json={"command": "Open Figma"}, headers=op_headers)
     prop_id = res_prop.json()["id"]
@@ -418,13 +473,17 @@ def test_execute_proposal_background_idempotent_retry(client, users, db_session)
     execute_proposal_background(prop_id, operator.id)
 
     db_session.expire_all()
-    execute_logs = db_session.query(AuditLog).filter(
-        AuditLog.resource_id == prop_id,
-        AuditLog.action == "execute",
-    ).all()
-    exec_records = db_session.query(ActionExecution).filter(
-        ActionExecution.proposal_id == prop_id
-    ).all()
+    execute_logs = (
+        db_session.query(AuditLog)
+        .filter(
+            AuditLog.resource_id == prop_id,
+            AuditLog.action == "execute",
+        )
+        .all()
+    )
+    exec_records = (
+        db_session.query(ActionExecution).filter(ActionExecution.proposal_id == prop_id).all()
+    )
 
     assert len(execute_logs) == 1
     assert len(exec_records) == 1

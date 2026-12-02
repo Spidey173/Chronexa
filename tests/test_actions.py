@@ -1,5 +1,5 @@
-"""Tests for action assistant: strict schema validation, argument limits, rejection of extra args, and offline parsing using pytest.
-"""
+"""Tests for action assistant: strict schema validation, argument limits, rejection of extra args, and offline parsing using pytest."""
+
 import pytest
 from src.actions.schema import validate_action, ActionValidationError
 from src.actions.parser import ActionParser
@@ -8,7 +8,7 @@ from src.actions.parser import ActionParser
 def test_valid_slack_message():
     act = {
         "type": "slack.send_message",
-        "args": {"to": "U03SARAHK", "text": "geocoding looks good"}
+        "args": {"to": "U03SARAHK", "text": "geocoding looks good"},
     }
     res = validate_action(act)
     assert res["type"] == "slack.send_message"
@@ -18,7 +18,7 @@ def test_valid_slack_message():
 def test_reject_extra_arguments():
     act = {
         "type": "slack.send_message",
-        "args": {"to": "U03SARAHK", "text": "looks good", "execute_command": "rm -rf"}
+        "args": {"to": "U03SARAHK", "text": "looks good", "execute_command": "rm -rf"},
     }
     with pytest.raises(ActionValidationError) as exc_info:
         validate_action(act)
@@ -26,10 +26,7 @@ def test_reject_extra_arguments():
 
 
 def test_reject_unknown_action_type():
-    act = {
-        "type": "system.run_shell",
-        "args": {"cmd": "echo hi"}
-    }
+    act = {"type": "system.run_shell", "args": {"cmd": "echo hi"}}
     with pytest.raises(ActionValidationError) as exc_info:
         validate_action(act)
     assert "is not allowlisted" in str(exc_info.value)
@@ -38,7 +35,7 @@ def test_reject_unknown_action_type():
 def test_reject_missing_required_fields():
     act = {
         "type": "gmail.send",
-        "args": {"to": ["test@example.com"]}  # missing body
+        "args": {"to": ["test@example.com"]},  # missing body
     }
     with pytest.raises(ActionValidationError) as exc_info:
         validate_action(act)
@@ -46,20 +43,14 @@ def test_reject_missing_required_fields():
 
 
 def test_reject_invalid_email():
-    act = {
-        "type": "gmail.send",
-        "args": {"to": ["not-an-email"], "body": "Hello"}
-    }
+    act = {"type": "gmail.send", "args": {"to": ["not-an-email"], "body": "Hello"}}
     with pytest.raises(ActionValidationError) as exc_info:
         validate_action(act)
     assert "invalid email address" in str(exc_info.value)
 
 
 def test_reject_invalid_datetime_format():
-    act = {
-        "type": "reminder.create",
-        "args": {"text": "Meeting", "due": "tomorrow-maybe"}
-    }
+    act = {"type": "reminder.create", "args": {"text": "Meeting", "due": "tomorrow-maybe"}}
     with pytest.raises(ActionValidationError) as exc_info:
         validate_action(act)
     assert "contains invalid datetime" in str(exc_info.value)
@@ -71,8 +62,8 @@ def test_calendar_start_must_precede_end():
         "args": {
             "title": "Discussion",
             "start": "2026-09-17T15:00:00-07:00",
-            "end": "2026-09-17T14:00:00-07:00"  # End is before start
-        }
+            "end": "2026-09-17T14:00:00-07:00",  # End is before start
+        },
     }
     with pytest.raises(ActionValidationError) as exc_info:
         validate_action(act)
@@ -116,7 +107,9 @@ def test_offline_fallback_generalized_arbitrary_commands():
     assert act1[0]["args"]["app"] == "Terminal"
 
     # 2. Arbitrary slack message to resolved user
-    act2 = parser.parse("Message Dana on Slack saying the design looks fantastic", "2026-09-16T10:00:00-07:00")
+    act2 = parser.parse(
+        "Message Dana on Slack saying the design looks fantastic", "2026-09-16T10:00:00-07:00"
+    )
     assert act2[0]["type"] == "slack.send_message"
     assert "design looks fantastic" in act2[0]["args"]["text"].lower()
 
@@ -126,7 +119,10 @@ def test_offline_fallback_generalized_arbitrary_commands():
     assert "dave" in act3[0]["args"]["to"][0].lower()
 
     # 4. Arbitrary calendar booking
-    act4 = parser.parse("Book 45 minutes with Ben tomorrow at 3 about architecture design", "2026-09-16T10:00:00-07:00")
+    act4 = parser.parse(
+        "Book 45 minutes with Ben tomorrow at 3 about architecture design",
+        "2026-09-16T10:00:00-07:00",
+    )
     assert act4[0]["type"] == "calendar.create_event"
     assert "architecture" in act4[0]["args"]["title"].lower()
 

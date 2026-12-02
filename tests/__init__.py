@@ -1,2 +1,1 @@
-"""Chronexa Automated Test Suite.
-"""
+"""Chronexa Automated Test Suite."""

@@ -1,4 +1,5 @@
 """Authentication and authorization utilities: JWT generation/verification and password hashing."""
+
 import hashlib
 import hmac
 import os
@@ -8,11 +9,7 @@ import jwt
 from jwt.exceptions import PyJWTError
 from src.core.config import settings
 
-ROLE_HIERARCHY = {
-    "viewer": 1,
-    "operator": 2,
-    "admin": 3
-}
+ROLE_HIERARCHY = {"viewer": 1, "operator": 2, "admin": 3}
 
 
 def get_password_hash(password: str) -> str:

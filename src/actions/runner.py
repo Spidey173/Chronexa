@@ -3,6 +3,7 @@
 Executes action parsing dynamically across all input commands,
 validates each output against strict schemas, and writes predictions.
 """
+
 import argparse
 import json
 import sys
@@ -49,9 +50,19 @@ def run_actions(commands_path: Path, output_path: Path, offline: bool = False):
 
 def main():
     parser = argparse.ArgumentParser(description="Chronexa Action Assistant Runner")
-    parser.add_argument("--commands", default=str(EVALS_DIR / "actions_train.jsonl"), help="Path to action commands")
-    parser.add_argument("--output", default=str(OUTPUTS_DIR / "actions_train_predictions.jsonl"), help="Path to output")
-    parser.add_argument("--offline", action="store_true", help="Run 100 percent locally in offline mode without external API delays")
+    parser.add_argument(
+        "--commands", default=str(EVALS_DIR / "actions_train.jsonl"), help="Path to action commands"
+    )
+    parser.add_argument(
+        "--output",
+        default=str(OUTPUTS_DIR / "actions_train_predictions.jsonl"),
+        help="Path to output",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Run 100 percent locally in offline mode without external API delays",
+    )
     args = parser.parse_args()
 
     run_actions(Path(args.commands), Path(args.output), offline=args.offline)

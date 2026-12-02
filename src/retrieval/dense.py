@@ -7,6 +7,7 @@ Features:
 - Cosine similarity via L2-normalized dot products
 - Batch embedding and pre-warming
 """
+
 import hashlib
 import logging
 import re
@@ -18,6 +19,7 @@ import numpy as np
 
 try:
     from fastembed import TextEmbedding
+
     HAS_FASTEMBED = True
 except ImportError:
     TextEmbedding = None
@@ -45,10 +47,10 @@ class DenseRetriever:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
         except (OSError, PermissionError):
             pass
-        
+
         sanitized_name = re.sub(r"[^a-zA-Z0-9_-]", "_", model_name)
         self.cache_file = self.cache_dir / f"{sanitized_name}.npz"
-        
+
         # Disk-backed FAISS vector store behind repository interface
         self.vector_store = vector_store or FaissVectorStore(
             dimension=384,
@@ -63,6 +65,7 @@ class DenseRetriever:
 
         self._load_disk_cache()
         import os
+
         fastembed_cache = os.environ.get("FASTEMBED_CACHE_PATH")
         if not fastembed_cache:
             bundled = ROOT_DIR / "fastembed_cache"
@@ -74,7 +77,9 @@ class DenseRetriever:
                 self.model = TextEmbedding(model_name=model_name, cache_dir=fastembed_cache)
             except Exception as e:
                 self.model = None
-                logger.warning("Could not initialize TextEmbedding (%s); falling back to cached embeddings.", e)
+                logger.warning(
+                    "Could not initialize TextEmbedding (%s); falling back to cached embeddings.", e
+                )
         else:
             self.model = None
 
@@ -99,7 +104,9 @@ class DenseRetriever:
                 if vec is not None:
                     self.embedding_cache[h] = vec
             self._build_matrix()
-            logger.info("Loaded %d embeddings from persistent vector store", self.vector_store.count())
+            logger.info(
+                "Loaded %d embeddings from persistent vector store", self.vector_store.count()
+            )
             return
 
         # 2. Check legacy cache file
@@ -114,7 +121,11 @@ class DenseRetriever:
                 # Populate and persist in vector store
                 self.vector_store.add(hashes, vectors)
                 self.vector_store.save()
-                logger.info("Loaded %d cached embeddings from %s into vector store", len(hashes), self.cache_file.name)
+                logger.info(
+                    "Loaded %d cached embeddings from %s into vector store",
+                    len(hashes),
+                    self.cache_file.name,
+                )
             except Exception as e:
                 logger.warning("Failed to load disk cache (%s); rebuilding.", e)
 
@@ -215,10 +226,10 @@ class DenseRetriever:
                 if idx is not None:
                     row_indices.append(idx)
                     valid_units.append(u)
-            
+
             if not row_indices:
                 return []
-            
+
             sub_matrix = self._matrix[row_indices]
             scores = np.dot(sub_matrix, q_emb)
             top_n = min(top_k, len(scores))

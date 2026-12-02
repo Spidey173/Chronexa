@@ -10,6 +10,7 @@ Mocks all external HTTP calls with respx to verify:
 - Zero secrets leaked in error messages
 - Native app.open and reminder.create return safe 'unsupported' responses on Linux/server
 """
+
 import pytest
 import respx
 import httpx
@@ -62,7 +63,7 @@ def test_gmail_send_success(live_adapter):
         body="Let's sync at 3pm.",
         subject="Sync Meeting",
         cc=["alex@company.com"],
-        credentials=creds
+        credentials=creds,
     )
 
     assert route.called
@@ -87,7 +88,9 @@ def test_gmail_missing_token_raises_not_configured(live_adapter):
 @respx.mock
 def test_gmail_401_auth_error(live_adapter):
     respx.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send").mock(
-        return_value=httpx.Response(401, json={"error": {"message": "Invalid Credentials", "status": "UNAUTHENTICATED"}})
+        return_value=httpx.Response(
+            401, json={"error": {"message": "Invalid Credentials", "status": "UNAUTHENTICATED"}}
+        )
     )
 
     creds = {"gmail_token": "expired-token"}
@@ -127,8 +130,7 @@ def test_gmail_malformed_payload_empty_recipients(live_adapter):
 def test_calendar_create_event_success(live_adapter):
     route = respx.post("https://www.googleapis.com/calendar/v3/calendars/primary/events").mock(
         return_value=httpx.Response(
-            200,
-            json={"id": "evt-abc-999", "htmlLink": "https://calendar.google.com/event?eid=abc"}
+            200, json={"id": "evt-abc-999", "htmlLink": "https://calendar.google.com/event?eid=abc"}
         )
     )
 
@@ -138,7 +140,7 @@ def test_calendar_create_event_success(live_adapter):
         start="2026-11-25T10:00:00Z",
         end="2026-11-25T11:00:00Z",
         attendees=["dev@company.com"],
-        credentials=creds
+        credentials=creds,
     )
 
     assert route.called
@@ -150,16 +152,16 @@ def test_calendar_create_event_success(live_adapter):
 
 @respx.mock
 def test_calendar_update_event_success(live_adapter):
-    route = respx.patch("https://www.googleapis.com/calendar/v3/calendars/primary/events/evt-abc-999").mock(
-        return_value=httpx.Response(200, json={"id": "evt-abc-999", "summary": "Updated Title"})
-    )
+    route = respx.patch(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events/evt-abc-999"
+    ).mock(return_value=httpx.Response(200, json={"id": "evt-abc-999", "summary": "Updated Title"}))
 
     creds = {"calendar_token": "cal-token-123"}
     res = live_adapter.update_calendar_event(
         event_id="evt-abc-999",
         title="Updated Title",
         start="2026-11-25T11:00:00Z",
-        credentials=creds
+        credentials=creds,
     )
 
     assert route.called
@@ -174,7 +176,7 @@ def test_calendar_missing_token_raises_not_configured(live_adapter):
             title="Meeting",
             start="2026-11-25T10:00:00Z",
             end="2026-11-25T11:00:00Z",
-            credentials={}
+            credentials={},
         )
 
 
@@ -190,7 +192,7 @@ def test_calendar_401_error(live_adapter):
             title="Meeting",
             start="2026-11-25T10:00:00Z",
             end="2026-11-25T11:00:00Z",
-            credentials=creds
+            credentials=creds,
         )
 
 
@@ -198,7 +200,9 @@ def test_calendar_malformed_payload(live_adapter):
     creds = {"calendar_token": "valid-token"}
     # Missing title
     with pytest.raises(IntegrationAPIError):
-        live_adapter.create_calendar_event(title="", start="2026-11-25T10:00:00Z", end="2026-11-25T11:00:00Z", credentials=creds)
+        live_adapter.create_calendar_event(
+            title="", start="2026-11-25T10:00:00Z", end="2026-11-25T11:00:00Z", credentials=creds
+        )
 
     # Missing event_id for update
     with pytest.raises(IntegrationAPIError):
@@ -211,11 +215,15 @@ def test_calendar_malformed_payload(live_adapter):
 @respx.mock
 def test_slack_send_success(live_adapter):
     route = respx.post("https://slack.com/api/chat.postMessage").mock(
-        return_value=httpx.Response(200, json={"ok": True, "channel": "C12345", "ts": "1690000000.000100"})
+        return_value=httpx.Response(
+            200, json={"ok": True, "channel": "C12345", "ts": "1690000000.000100"}
+        )
     )
 
     creds = {"slack_token": "xoxb-test-token"}
-    res = live_adapter.send_slack_message(to="C12345", text="Deployment complete", credentials=creds)
+    res = live_adapter.send_slack_message(
+        to="C12345", text="Deployment complete", credentials=creds
+    )
 
     assert route.called
     assert res["status"] == "success"
@@ -254,4 +262,3 @@ def test_create_reminder_safe_in_linux_containers(live_adapter):
     assert res["status"] == "unsupported"
     assert res["mode"] == "live"
     assert "unsupported in server mode" in res["message"]
-

@@ -9,6 +9,7 @@ Evaluates:
 - Metrics: Recall@5, Recall@10 (complete_unit@10), MRR, Primary Score, Found None@20, Forbidden@10
 - Latency per query (ms) and model load times (cold & warm)
 """
+
 import json
 import time
 from datetime import datetime
@@ -51,7 +52,7 @@ def benchmark():
     models = [
         "Xenova/ms-marco-MiniLM-L-6-v2",
         "jinaai/jina-reranker-v1-tiny-en",
-        "BAAI/bge-reranker-base"
+        "BAAI/bge-reranker-base",
     ]
 
     pools = [40, 60]
@@ -73,7 +74,7 @@ def benchmark():
         print("\n=======================================================")
         print(f"Testing Reranker: {model_name}")
         print("=======================================================")
-        
+
         t0 = time.time()
         encoder = TextCrossEncoder(model_name=model_name)
         warm_load_time = time.time() - t0
@@ -84,12 +85,12 @@ def benchmark():
             answers_top8 = {}
             answers_full_ranked = {}
             query_times = []
-            
+
             for item in dev_para:
                 qid = item["id"]
                 q_text = item["question"]
                 candidates = query_candidates[qid][:pool_size]
-                
+
                 # Extract texts, truncating if necessary to 512 tokens (~2000 chars) for models with 512 limit
                 doc_texts = []
                 for u, _ in candidates:
@@ -107,17 +108,11 @@ def benchmark():
                 # Sort candidates by reranker score
                 ranked = sorted(zip(candidates, scores), key=lambda x: x[1], reverse=True)
                 ranked_units = [u.id for (u, _), s in ranked]
-                
+
                 # Top 8 as primary output
-                answers_top8[qid] = {
-                    "id": qid,
-                    "retrieved": ranked_units[:8]
-                }
+                answers_top8[qid] = {"id": qid, "retrieved": ranked_units[:8]}
                 # Full ranked pool for rank analysis
-                answers_full_ranked[qid] = {
-                    "id": qid,
-                    "retrieved": ranked_units
-                }
+                answers_full_ranked[qid] = {"id": qid, "retrieved": ranked_units}
 
             # Score retrieval with top 8
             res_top8 = score_retrieval(dev_para, answers_top8, ctx)
@@ -131,32 +126,42 @@ def benchmark():
             p95_latency = sorted(query_times)[int(len(query_times) * 0.95)]
 
             print(f"Avg Latency: {avg_latency:.1f}ms / query (p95: {p95_latency:.1f}ms)")
-            print(f"Top 8 return: Recall@5: {sum_top8.get('complete_unit@5', 0.0):.1%}, Recall@10 (in top 8): {sum_top8.get('complete_unit@10', 0.0):.1%}, MRR: {sum_top8.get('mrr', 0.0):.4f}, Primary: {sum_top8['score']['mean']:.1%}, Found None@20: {sum_top8.get('found_none@20', 0.0):.1%}")
-            print(f"Full Pool: Recall@10: {sum_full.get('complete_unit@10', 0.0):.1%}, MRR: {sum_full.get('mrr', 0.0):.4f}, Primary: {sum_full['score']['mean']:.1%}")
+            print(
+                f"Top 8 return: Recall@5: {sum_top8.get('complete_unit@5', 0.0):.1%}, Recall@10 (in top 8): {sum_top8.get('complete_unit@10', 0.0):.1%}, MRR: {sum_top8.get('mrr', 0.0):.4f}, Primary: {sum_top8['score']['mean']:.1%}, Found None@20: {sum_top8.get('found_none@20', 0.0):.1%}"
+            )
+            print(
+                f"Full Pool: Recall@10: {sum_full.get('complete_unit@10', 0.0):.1%}, MRR: {sum_full.get('mrr', 0.0):.4f}, Primary: {sum_full['score']['mean']:.1%}"
+            )
 
-            results.append({
-                "model": model_name,
-                "pool_size": pool_size,
-                "warm_load_sec": round(warm_load_time, 2),
-                "avg_latency_ms": round(avg_latency, 1),
-                "p95_latency_ms": round(p95_latency, 1),
-                "top8_recall@5": sum_top8.get("complete_unit@5", 0.0),
-                "top8_recall@10": sum_top8.get("complete_unit@10", 0.0),
-                "top8_mrr": sum_top8.get("mrr", 0.0),
-                "top8_primary": sum_top8["score"]["mean"],
-                "top8_found_none": sum_top8.get("found_none@20", 0.0),
-                "forbidden@10": sum_top8.get("questions_with_forbidden@10", 0),
-                "full_recall@10": sum_full.get("complete_unit@10", 0.0),
-                "full_mrr": sum_full.get("mrr", 0.0),
-            })
+            results.append(
+                {
+                    "model": model_name,
+                    "pool_size": pool_size,
+                    "warm_load_sec": round(warm_load_time, 2),
+                    "avg_latency_ms": round(avg_latency, 1),
+                    "p95_latency_ms": round(p95_latency, 1),
+                    "top8_recall@5": sum_top8.get("complete_unit@5", 0.0),
+                    "top8_recall@10": sum_top8.get("complete_unit@10", 0.0),
+                    "top8_mrr": sum_top8.get("mrr", 0.0),
+                    "top8_primary": sum_top8["score"]["mean"],
+                    "top8_found_none": sum_top8.get("found_none@20", 0.0),
+                    "forbidden@10": sum_top8.get("questions_with_forbidden@10", 0),
+                    "full_recall@10": sum_full.get("complete_unit@10", 0.0),
+                    "full_mrr": sum_full.get("mrr", 0.0),
+                }
+            )
 
-    print("\n\n" + "="*80)
+    print("\n\n" + "=" * 80)
     print("FINAL BENCHMARK COMPARISON TABLE (DEV PARAPHRASES):")
-    print("="*80)
-    print(f"{'Model':<32} | {'Pool':<4} | {'Latency':<8} | {'Rec@5':<7} | {'Rec@10(top8)':<12} | {'MRR':<7} | {'Primary':<7} | {'None@20':<7}")
+    print("=" * 80)
+    print(
+        f"{'Model':<32} | {'Pool':<4} | {'Latency':<8} | {'Rec@5':<7} | {'Rec@10(top8)':<12} | {'MRR':<7} | {'Primary':<7} | {'None@20':<7}"
+    )
     print("-" * 105)
     for r in results:
-        print(f"{r['model']:<32} | {r['pool_size']:<4} | {r['avg_latency_ms']:>5.1f}ms | {r['top8_recall@5']:>6.1%} | {r['top8_recall@10']:>11.1%} | {r['top8_mrr']:>7.4f} | {r['top8_primary']:>7.1%} | {r['top8_found_none']:>7.1%}")
+        print(
+            f"{r['model']:<32} | {r['pool_size']:<4} | {r['avg_latency_ms']:>5.1f}ms | {r['top8_recall@5']:>6.1%} | {r['top8_recall@10']:>11.1%} | {r['top8_mrr']:>7.4f} | {r['top8_primary']:>7.1%} | {r['top8_found_none']:>7.1%}"
+        )
 
 
 if __name__ == "__main__":

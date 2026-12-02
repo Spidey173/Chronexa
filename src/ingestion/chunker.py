@@ -7,6 +7,7 @@ Enriches raw records with conversational sliding windows and structured metadata
 - Calendar: structured with event window, attendees, and status.
 - Strict ID preservation: each chunk preserves the canonical unit ID expected by the evaluation harness.
 """
+
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -34,7 +35,9 @@ class EnrichedUnit(Unit):
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
-def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str, datetime], Dict[str, list]]:
+def load_enriched_records(
+    data_dir: Path,
+) -> Tuple[List[EnrichedUnit], Dict[str, datetime], Dict[str, list]]:
     d = Path(data_dir)
     units: List[EnrichedUnit] = []
     deleted: Dict[str, datetime] = {}
@@ -79,15 +82,23 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
                 source_type="meeting",
                 speaker=who,
                 parent_title=m_title,
-                metadata={"title": m_title, "meeting_id": m["id"], "start": m["start"]}
+                metadata={"title": m_title, "meeting_id": m["id"], "start": m["start"]},
             )
             units.append(unit)
 
     # 2. Slack: Message context with previous turn
     users_file = d / "connectors/slack/users.json"
-    names = {u["id"]: u["real_name"] for u in json.loads(users_file.read_text(encoding="utf-8"))} if users_file.exists() else {}
+    names = (
+        {u["id"]: u["real_name"] for u in json.loads(users_file.read_text(encoding="utf-8"))}
+        if users_file.exists()
+        else {}
+    )
     chans_file = d / "connectors/slack/channels.json"
-    chans = {c["id"]: c["name"] for c in json.loads(chans_file.read_text(encoding="utf-8"))} if chans_file.exists() else {}
+    chans = (
+        {c["id"]: c["name"] for c in json.loads(chans_file.read_text(encoding="utf-8"))}
+        if chans_file.exists()
+        else {}
+    )
 
     slack_msgs = []
     slack_file = d / "connectors/slack/messages.jsonl"
@@ -104,44 +115,56 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
         where = chans.get(x["channel_id"], x.get("channel_id", "general"))
         if x.get("subtype") == "message_deleted":
             deleted[x["target_id"]] = t
-            units.append(EnrichedUnit(
-                x["id"], x["id"], t,
-                f"[Slack #{where}] (message {x['target_id']} was deleted)",
-                source_type="slack"
-            ))
+            units.append(
+                EnrichedUnit(
+                    x["id"],
+                    x["id"],
+                    t,
+                    f"[Slack #{where}] (message {x['target_id']} was deleted)",
+                    source_type="slack",
+                )
+            )
             continue
         if x.get("subtype") == "message_changed":
             edits.setdefault(x["target_id"], []).append((t, x["text"]))
-            units.append(EnrichedUnit(
-                x["id"], x["id"], t,
-                f"[Slack #{where}, edit of {x['target_id']}] {x['text']}",
-                source_type="slack"
-            ))
+            units.append(
+                EnrichedUnit(
+                    x["id"],
+                    x["id"],
+                    t,
+                    f"[Slack #{where}, edit of {x['target_id']}] {x['text']}",
+                    source_type="slack",
+                )
+            )
             continue
 
         who = names.get(x.get("user"), x.get("bot_name") or x.get("user", "Unknown"))
         text = x.get("text", "")
-        
+
         # Look back 1 message if within same channel and within 2 hours
         prev_ctx = ""
         if i > 0:
             prev_x = slack_msgs[i - 1]
-            if prev_x.get("channel_id") == x.get("channel_id") and (t - _dt(prev_x["ts"])) < timedelta(hours=2):
+            if prev_x.get("channel_id") == x.get("channel_id") and (
+                t - _dt(prev_x["ts"])
+            ) < timedelta(hours=2):
                 prev_who = names.get(prev_x.get("user"), prev_x.get("user", "User"))
                 prev_ctx = f"Context: [{prev_who}]: {prev_x.get('text', '')}\n"
 
         header = f"[Slack #{where} | Date: {x['ts'][:10]} | User: {who} | ID: {x['id']}]"
         enriched_text = f"{header}\n{prev_ctx}{who}: {text}"
 
-        units.append(EnrichedUnit(
-            id=x["id"],
-            record=x["id"],
-            time=t,
-            text=enriched_text,
-            source_type="slack",
-            speaker=who,
-            parent_title=f"#{where}"
-        ))
+        units.append(
+            EnrichedUnit(
+                id=x["id"],
+                record=x["id"],
+                time=t,
+                text=enriched_text,
+                source_type="slack",
+                speaker=who,
+                parent_title=f"#{where}",
+            )
+        )
 
     # 3. Gmail: Structured headers + message body
     gmail_file = d / "connectors/gmail/messages.jsonl"
@@ -159,15 +182,17 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
                 header = f"[Email | Date: {x['date'][:10]} | Subject: {subj} | From: {x.get('from')} | To: {to_str}{cc_str} | ID: {rec_id}]"
                 enriched_text = f"{header}\n{x.get('body', '')}"
 
-                units.append(EnrichedUnit(
-                    id=rec_id,
-                    record=rec_id,
-                    time=t,
-                    text=enriched_text,
-                    source_type="email",
-                    speaker=x.get("from", ""),
-                    parent_title=subj
-                ))
+                units.append(
+                    EnrichedUnit(
+                        id=rec_id,
+                        record=rec_id,
+                        time=t,
+                        text=enriched_text,
+                        source_type="email",
+                        speaker=x.get("from", ""),
+                        parent_title=subj,
+                    )
+                )
 
     # 4. Google Calendar: Structured events
     cal_file = d / "connectors/google_calendar/events.jsonl"
@@ -186,15 +211,17 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
                 header = f"[Calendar | Event: {x.get('summary')} | Time: {when}{loc} | Attendees: {att} | ID: {x['id']}]"
                 enriched_text = f"{header}\n{x.get('description', '')}"
 
-                units.append(EnrichedUnit(
-                    id=x["id"],
-                    record=x["id"],
-                    time=_dt(x["updated"]),
-                    text=enriched_text,
-                    source_type="calendar",
-                    speaker="Organizer",
-                    parent_title=x.get("summary", "")
-                ))
+                units.append(
+                    EnrichedUnit(
+                        id=x["id"],
+                        record=x["id"],
+                        time=_dt(x["updated"]),
+                        text=enriched_text,
+                        source_type="calendar",
+                        speaker="Organizer",
+                        parent_title=x.get("summary", ""),
+                    )
+                )
 
     # 5. Dictations
     dct_file = d / "native/dictation/dictations.jsonl"
@@ -210,15 +237,17 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
                 if x.get("raw_transcript"):
                     enriched_text += f"\n(raw transcript: {x['raw_transcript']})"
 
-                units.append(EnrichedUnit(
-                    id=x["id"],
-                    record=x["id"],
-                    time=t,
-                    text=enriched_text,
-                    source_type="dictation",
-                    speaker="Alex Rivera",
-                    parent_title=x.get("target_app", "")
-                ))
+                units.append(
+                    EnrichedUnit(
+                        id=x["id"],
+                        record=x["id"],
+                        time=t,
+                        text=enriched_text,
+                        source_type="dictation",
+                        speaker="Alex Rivera",
+                        parent_title=x.get("target_app", ""),
+                    )
+                )
 
     # 6. ChatGPT Conversations
     cgpt_file = d / "connectors/chatgpt/conversations.json"
@@ -229,15 +258,17 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
                 t = _dt(m["create_time"])
                 header = f"[ChatGPT | Topic: {title} | Role: {m.get('role')} | Date: {m['create_time'][:10]} | ID: {m['id']}]"
                 enriched_text = f"{header}\n{m.get('content', '')}"
-                units.append(EnrichedUnit(
-                    id=m["id"],
-                    record=c["id"],
-                    time=t,
-                    text=enriched_text,
-                    source_type="chatgpt",
-                    speaker=m.get("role", ""),
-                    parent_title=title
-                ))
+                units.append(
+                    EnrichedUnit(
+                        id=m["id"],
+                        record=c["id"],
+                        time=t,
+                        text=enriched_text,
+                        source_type="chatgpt",
+                        speaker=m.get("role", ""),
+                        parent_title=title,
+                    )
+                )
 
     # 7. Codex Sessions
     for f in sorted((d / "connectors/codex/sessions").glob("*.jsonl")):
@@ -246,19 +277,24 @@ def load_enriched_records(data_dir: Path) -> Tuple[List[EnrichedUnit], Dict[str,
         if not events:
             continue
         meta, body = events[0], events[1:]
-        text_body = "\n".join(f"{e.get('role', e.get('tool', e.get('type')))}: {e.get('content') or e.get('input', '')}" for e in body)
+        text_body = "\n".join(
+            f"{e.get('role', e.get('tool', e.get('type')))}: {e.get('content') or e.get('input', '')}"
+            for e in body
+        )
         t = _dt(body[-1]["timestamp"] if body else meta["started_at"])
         header = f"[Codex Session | Repo: {meta.get('repo')} | ID: {meta['id']}]"
         enriched_text = f"{header}\n{text_body}"
-        units.append(EnrichedUnit(
-            id=meta["id"],
-            record=meta["id"],
-            time=t,
-            text=enriched_text,
-            source_type="codex",
-            speaker="User/Agent",
-            parent_title=meta.get("repo", "")
-        ))
+        units.append(
+            EnrichedUnit(
+                id=meta["id"],
+                record=meta["id"],
+                time=t,
+                text=enriched_text,
+                source_type="codex",
+                speaker="User/Agent",
+                parent_title=meta.get("repo", ""),
+            )
+        )
 
     units.sort(key=lambda u: u.time)
     return units, deleted, edits

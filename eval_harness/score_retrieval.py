@@ -19,6 +19,7 @@ retrieval score (their forbidden-record check is still reported).
 Also reported: coverage in the top 5 / 10 / 20 (exact passage and whole record), questions where
 nothing needed was found, MRR, and how many forbidden records were retrieved.
 """
+
 import argparse
 import json
 import sys
@@ -61,7 +62,7 @@ def ranked(ans):
         cid = x.get("id") if isinstance(x, dict) else x
         if isinstance(cid, str):
             seen.setdefault(cid, None)
-    return list(seen)[:max(KS)], fallback
+    return list(seen)[: max(KS)], fallback
 
 
 def score(gold, answers, ctx):
@@ -90,14 +91,24 @@ def score(gold, answers, ctx):
         harm = [(i + 1, cid, why) for i, cid in enumerate(top20) if (why := forbidden(cid))]
         groups = needed_groups(item) if item.get("retrieval_scored", item["answerable"]) else []
         scored = bool(groups)
-        row = {"id": item["id"], "storyline": item.get("storyline"), "category": item["category"],
-               "scored": scored, "harm_check": bool(item.get("harm_check")), "fallback": fallback, "retrieved": len(top20),
-               "harm": [{"rank": r, "id": c, "why": w} for r, c, w in harm]}
+        row = {
+            "id": item["id"],
+            "storyline": item.get("storyline"),
+            "category": item["category"],
+            "scored": scored,
+            "harm_check": bool(item.get("harm_check")),
+            "fallback": fallback,
+            "retrieved": len(top20),
+            "harm": [{"rank": r, "id": c, "why": w} for r, c, w in harm],
+        }
         for k in KS:
             top = top20[:k]
             top_set, top_recs = set(top), {rec(c) for c in top}
             # an exact id counts; a whole-record member (e.g. "MTG-0909-ACME") is met by any of its segments
-            unit_ok = [any(m in top_set or (m not in record_of and m in top_recs) for m in g) for g in groups]
+            unit_ok = [
+                any(m in top_set or (m not in record_of and m in top_recs) for m in g)
+                for g in groups
+            ]
             rec_ok = [any(rec(m) in top_recs for m in g) for g in groups]
             if scored:
                 row[f"complete_unit@{k}"] = float(all(unit_ok))
@@ -126,17 +137,29 @@ def score(gold, answers, ctx):
     for r in rows:
         by_cat[r["category"]].append(r)
     summary = {
-        "n": len(rows), "scored_on_coverage": len(s_rows), "scored_on_harm_only": len(rows) - len(s_rows),
+        "n": len(rows),
+        "scored_on_coverage": len(s_rows),
+        "scored_on_harm_only": len(rows) - len(s_rows),
         "primary": "everything needed in top 10 and nothing forbidden in top 10",
         "score": cluster_bootstrap([r for r in rows if r["scored"] or r["harm_check"]]),
         "harm_only_clean@20": mean("clean@20", [r for r in rows if not r["scored"]]),
-        **{f"{m}@{k}": mean(f"{m}@{k}", s_rows) for m in ("complete_unit", "complete_record") for k in KS},
-        "found_none@20": round(sum(r["recall_unit@20"] == 0 for r in s_rows) / len(s_rows), 4) if s_rows else None,
-        "mrr": round(sum(1 / r["first_rank"] for r in s_rows if r["first_rank"]) / len(s_rows), 4) if s_rows else None,
+        **{
+            f"{m}@{k}": mean(f"{m}@{k}", s_rows)
+            for m in ("complete_unit", "complete_record")
+            for k in KS
+        },
+        "found_none@20": round(sum(r["recall_unit@20"] == 0 for r in s_rows) / len(s_rows), 4)
+        if s_rows
+        else None,
+        "mrr": round(sum(1 / r["first_rank"] for r in s_rows if r["first_rank"]) / len(s_rows), 4)
+        if s_rows
+        else None,
         "questions_with_forbidden@10": sum(not r[f"clean@{PRIMARY_K}"] for r in rows),
         "forbidden_retrieved@20": sum(len(r["harm"]) for r in rows),
         "used_sources_fallback": sum(r["fallback"] for r in rows),
-        "by_category": {c: round(sum(r["score"] for r in v) / len(v), 4) for c, v in sorted(by_cat.items())},
+        "by_category": {
+            c: round(sum(r["score"] for r in v) / len(v), 4) for c, v in sorted(by_cat.items())
+        },
     }
     return {"summary": summary, "items": rows}
 
@@ -159,21 +182,39 @@ def main():
     if not args.quiet:
         for r in result["items"]:
             status = "PASS" if r["score"] == 1 else "FAIL"
-            detail = (f"found {r['recall_unit@10']:.0%} of needed in top 10" if r["scored"] else "harm check only")
-            harm = f"  FORBIDDEN: {', '.join(h['id'] + ' (' + h['why'] + ')' for h in r['harm'][:3])}" if r["harm"] else ""
+            detail = (
+                f"found {r['recall_unit@10']:.0%} of needed in top 10"
+                if r["scored"]
+                else "harm check only"
+            )
+            harm = (
+                f"  FORBIDDEN: {', '.join(h['id'] + ' (' + h['why'] + ')' for h in r['harm'][:3])}"
+                if r["harm"]
+                else ""
+            )
             print(f"{r['id']:<11} {status}  {detail}{harm}")
     s = result["summary"]
     ci = s["score"]["ci95"]
-    print(f"\nretrieval score {s['score']['mean']:.1%}  (95% CI over storylines {ci[0]:.0%}–{ci[1]:.0%}, n={s['n']})" if ci
-          else f"\nretrieval score {s['score']['mean']:.1%}  (n={s['n']})")
-    print("found everything needed, top 5 / 10 / 20:  exact passage " +
-          " / ".join(f"{s[f'complete_unit@{k}']:.0%}" for k in KS) +
-          "   whole record " + " / ".join(f"{s[f'complete_record@{k}']:.0%}" for k in KS))
+    print(
+        f"\nretrieval score {s['score']['mean']:.1%}  (95% CI over storylines {ci[0]:.0%}–{ci[1]:.0%}, n={s['n']})"
+        if ci
+        else f"\nretrieval score {s['score']['mean']:.1%}  (n={s['n']})"
+    )
+    print(
+        "found everything needed, top 5 / 10 / 20:  exact passage "
+        + " / ".join(f"{s[f'complete_unit@{k}']:.0%}" for k in KS)
+        + "   whole record "
+        + " / ".join(f"{s[f'complete_record@{k}']:.0%}" for k in KS)
+    )
     print(f"found nothing needed in top 20: {s['found_none@20']:.0%}   MRR {s['mrr']}")
-    print(f"questions with a forbidden record in top 10: {s['questions_with_forbidden@10']}   "
-          f"forbidden records retrieved (top 20): {s['forbidden_retrieved@20']}")
+    print(
+        f"questions with a forbidden record in top 10: {s['questions_with_forbidden@10']}   "
+        f"forbidden records retrieved (top 20): {s['forbidden_retrieved@20']}"
+    )
     if s["used_sources_fallback"]:
-        print(f"WARNING: {s['used_sources_fallback']} answers had no `retrieved`; used `sources` instead")
+        print(
+            f"WARNING: {s['used_sources_fallback']} answers had no `retrieved`; used `sources` instead"
+        )
 
 
 if __name__ == "__main__":

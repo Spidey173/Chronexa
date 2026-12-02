@@ -5,6 +5,7 @@
 - Registration input validation (email format, password length, empty password)
 - OAuth token security boundaries and Fernet encryption at rest
 """
+
 import secrets
 import sqlite3
 import uuid

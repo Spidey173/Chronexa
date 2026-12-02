@@ -1,4 +1,5 @@
 """FastAPI dependencies: Database sessions, pre-warmed AI engines, JWT auth and RBAC."""
+
 from typing import Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -18,6 +19,7 @@ security = HTTPBearer(auto_error=False)
 
 class EngineState:
     """Pre-warmed AI engines shared across requests."""
+
     _instance: Optional["EngineState"] = None
 
     def __init__(self, pre_warm: bool = True):
@@ -41,8 +43,7 @@ def get_engine() -> EngineState:
 
 
 def get_current_user(
-    auth: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    db: Session = Depends(get_db)
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security), db: Session = Depends(get_db)
 ) -> User:
     """Verifies JWT Bearer token and returns User identity on every authenticated request."""
     if auth is None or not auth.credentials:
@@ -84,8 +85,7 @@ def get_current_user(
 
 
 def get_optional_current_user(
-    auth: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    db: Session = Depends(get_db)
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security), db: Session = Depends(get_db)
 ) -> Optional[User]:
     """Extracts user identity if Bearer token is provided, else returns None."""
     if auth is None or not auth.credentials:
@@ -105,6 +105,7 @@ def get_optional_current_user(
 
 def require_role(required_role: str):
     """RBAC dependency ensuring the authenticated user has at least the required role."""
+
     def role_checker(current_user: User = Depends(get_current_user)) -> User:
         if not has_sufficient_role(current_user.role, required_role):
             raise HTTPException(
@@ -112,4 +113,5 @@ def require_role(required_role: str):
                 detail=f"Forbidden: Action requires role '{required_role}' or higher (current role: '{current_user.role}').",
             )
         return current_user
+
     return role_checker

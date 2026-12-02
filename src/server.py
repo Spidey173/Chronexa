@@ -8,6 +8,7 @@ Serves endpoints:
 - /actions/{id}/reject: Proposal rejection
 - /actions/{id}: Proposal details and execution status
 """
+
 import argparse
 import logging
 import sys

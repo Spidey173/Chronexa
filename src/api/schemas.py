@@ -1,15 +1,22 @@
 """Pydantic request and response schemas for Chronexa FastAPI endpoints."""
+
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
 class QueryRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=2000, description="User search query or question")
-    as_of: str = Field(default="2026-09-18T18:00:00-07:00", description="ISO-8601 temporal point-in-time timestamp")
+    query: str = Field(
+        ..., min_length=1, max_length=2000, description="User search query or question"
+    )
+    as_of: str = Field(
+        default="2026-09-18T18:00:00-07:00", description="ISO-8601 temporal point-in-time timestamp"
+    )
     mode: str = Field(default="hybrid", description="Retrieval mode: 'hybrid' or 'bm25'")
     top_k: int = Field(default=10, ge=1, le=50, description="Number of results to retrieve")
-    rerank: bool = Field(default=False, description="Enable heavy cross-encoder reranking (slower on CPU)")
+    rerank: bool = Field(
+        default=False, description="Enable heavy cross-encoder reranking (slower on CPU)"
+    )
 
 
 class QueryResultItem(BaseModel):
@@ -34,7 +41,9 @@ class QueryResponse(BaseModel):
 
 class ActionProposeRequest(BaseModel):
     command: str = Field(..., min_length=1, description="Natural language action command")
-    as_of: str = Field(default="2026-09-18T18:00:00-07:00", description="ISO-8601 temporal context timestamp")
+    as_of: str = Field(
+        default="2026-09-18T18:00:00-07:00", description="ISO-8601 temporal context timestamp"
+    )
 
 
 class ActionProposalResponse(BaseModel):

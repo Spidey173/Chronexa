@@ -1,5 +1,5 @@
-"""End-to-end memory pipeline: Temporal Filtering -> Hybrid Retrieval -> Grounded Answer Generation.
-"""
+"""End-to-end memory pipeline: Temporal Filtering -> Hybrid Retrieval -> Grounded Answer Generation."""
+
 import argparse
 import json
 import sys
@@ -23,7 +23,7 @@ def run_pipeline(
     output_path: Path,
     data_dir: Path = DATA_DIR,
     mode: str = "hybrid",
-    generate_answers: bool = True
+    generate_answers: bool = True,
 ):
     with open(questions_path, "r", encoding="utf-8") as f:
         questions = [json.loads(line) for line in f if line.strip()]
@@ -67,6 +67,7 @@ def run_pipeline(
             abstained_flag = gen_res["abstained"]
             if generator.provider != "none":
                 import time
+
                 time.sleep(1.0)
         else:
             answer_text = ""
@@ -78,7 +79,7 @@ def run_pipeline(
             "answer": answer_text,
             "sources": sources_ids,
             "retrieved": retrieved_ids,
-            "abstained": abstained_flag
+            "abstained": abstained_flag,
         }
         output_lines.append(record)
 
@@ -142,22 +143,38 @@ def search_single(
                 "speaker": getattr(u, "speaker", ""),
                 "source_type": getattr(u, "source_type", ""),
                 "text": u.text,
-                "score": float(sc)
+                "score": float(sc),
             }
             for u, sc in zip(retrieved_units, scores)
-        ]
+        ],
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description="Chronexa end-to-end memory runner")
-    parser.add_argument("--query", "-q", default=None, help="Run an ad-hoc single natural language query")
-    parser.add_argument("--as-of", default="2026-09-18T18:00:00-07:00", help="Historical cutoff date for query (ISO-8601)")
-    parser.add_argument("--top-k", type=int, default=10, help="Number of evidence candidates to return")
-    parser.add_argument("--questions", default=str(EVALS_DIR / "memory_train.jsonl"), help="Path to questions JSONL")
-    parser.add_argument("--output", default=str(OUTPUTS_DIR / "memory_train_answers.jsonl"), help="Path to output JSONL")
+    parser.add_argument(
+        "--query", "-q", default=None, help="Run an ad-hoc single natural language query"
+    )
+    parser.add_argument(
+        "--as-of",
+        default="2026-09-18T18:00:00-07:00",
+        help="Historical cutoff date for query (ISO-8601)",
+    )
+    parser.add_argument(
+        "--top-k", type=int, default=10, help="Number of evidence candidates to return"
+    )
+    parser.add_argument(
+        "--questions", default=str(EVALS_DIR / "memory_train.jsonl"), help="Path to questions JSONL"
+    )
+    parser.add_argument(
+        "--output",
+        default=str(OUTPUTS_DIR / "memory_train_answers.jsonl"),
+        help="Path to output JSONL",
+    )
     parser.add_argument("--data", default=str(DATA_DIR), help="Path to data directory")
-    parser.add_argument("--mode", default="hybrid", choices=["bm25", "hybrid"], help="Retrieval mode")
+    parser.add_argument(
+        "--mode", default="hybrid", choices=["bm25", "hybrid"], help="Retrieval mode"
+    )
     parser.add_argument("--no-generate", action="store_true", help="Skip answer generation")
     args = parser.parse_args()
 
@@ -168,7 +185,7 @@ def main():
             data_dir=Path(args.data),
             mode=args.mode,
             generate_answer=not args.no_generate,
-            top_k=args.top_k
+            top_k=args.top_k,
         )
         print("\n=======================================================")
         print(f" Query: {res['query']}")
@@ -179,11 +196,13 @@ def main():
             print(f"\nCitations: {res['sources']}")
             print(f"Abstained: {res['abstained']}")
         print(f"\nTop Retrieved Evidence Units ({len(res['results'])}):")
-        for i, item in enumerate(res['results'][:5], 1):
-            speaker_str = f" [{item['speaker']}]" if item.get('speaker') else ""
-            print(f" [{i}] {item['id']} ({item['record']}){speaker_str} | Date: {item['time'][:16]}")
-            snippet = item['text'].replace('\n', ' ')[:140]
-            print(f"     \"{snippet}...\"\n")
+        for i, item in enumerate(res["results"][:5], 1):
+            speaker_str = f" [{item['speaker']}]" if item.get("speaker") else ""
+            print(
+                f" [{i}] {item['id']} ({item['record']}){speaker_str} | Date: {item['time'][:16]}"
+            )
+            snippet = item["text"].replace("\n", " ")[:140]
+            print(f'     "{snippet}..."\n')
         return
 
     run_pipeline(
@@ -191,7 +210,7 @@ def main():
         Path(args.output),
         Path(args.data),
         mode=args.mode,
-        generate_answers=not args.no_generate
+        generate_answers=not args.no_generate,
     )
 
 

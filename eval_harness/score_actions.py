@@ -10,6 +10,7 @@ A command scores 1 only if the predicted action list matches the expected list (
 alternatives): same number of actions, same types, every expected argument matches. Order doesn't matter.
 Extra arguments are ignored. Extra actions are not.
 """
+
 import argparse
 import json
 from datetime import datetime
@@ -64,12 +65,21 @@ ALLOWED_ARGS = {
     "slack.send_message": {"to", "text"},
     "gmail.send": {"to", "body", "subject", "cc"},
     "calendar.create_event": {"title", "start", "end", "attendees", "location", "description"},
-    "calendar.update_event": {"event_id", "start", "end", "title", "attendees", "location", "description", "status"},
+    "calendar.update_event": {
+        "event_id",
+        "start",
+        "end",
+        "title",
+        "attendees",
+        "location",
+        "description",
+        "status",
+    },
     "reminder.create": {"text", "due"},
     "memory.ask": {"question"},
     "app.open": {"app"},
     "clarify": {"question"},
-    "confirm": {"summary"}
+    "confirm": {"summary"},
 }
 
 
@@ -77,7 +87,7 @@ def action_ok(expected, predicted):
     if expected["type"] != predicted.get("type"):
         return False, 0, len(expected["args"])
     args = predicted.get("args") or {}
-    
+
     # Reject unknown or unauthorized extra arguments
     allowed = ALLOWED_ARGS.get(expected["type"], set())
     extra = set(args.keys()) - allowed
@@ -94,7 +104,9 @@ def list_ok(expected, predicted):
     if len(expected) != len(predicted):
         best = 0
         for e in expected:  # partial credit only: best single match per expected action
-            best += max([action_ok(e, p)[1] + (e["type"] == p.get("type")) for p in predicted] or [0])
+            best += max(
+                [action_ok(e, p)[1] + (e["type"] == p.get("type")) for p in predicted] or [0]
+            )
         return False, best, total
     best_hits, full = 0, False
     for perm in permutations(predicted):
@@ -128,15 +140,27 @@ def main():
                 break
         ok, hits, tot = best
         arg_hits, arg_total = arg_hits + hits, arg_total + tot
-        rows.append({"id": item["id"], "command": item["command"], "pass": ok,
-                     "arg_accuracy": round(hits / tot, 3), "predicted": predicted})
+        rows.append(
+            {
+                "id": item["id"],
+                "command": item["command"],
+                "pass": ok,
+                "arg_accuracy": round(hits / tot, 3),
+                "predicted": predicted,
+            }
+        )
         print(f"{item['id']:<11} {'PASS' if ok else 'FAIL'}  args {hits}/{tot}  {item['command']}")
 
-    summary = {"n": len(rows), "pass_rate": round(sum(r["pass"] for r in rows) / len(rows), 4),
-               "arg_accuracy": round(arg_hits / arg_total, 4)}
+    summary = {
+        "n": len(rows),
+        "pass_rate": round(sum(r["pass"] for r in rows) / len(rows), 4),
+        "arg_accuracy": round(arg_hits / arg_total, 4),
+    }
     with open(args.out, "w") as f:
         json.dump({"summary": summary, "items": rows}, f, indent=2)
-    print(f"\npass rate {summary['pass_rate']:.1%}   argument accuracy {summary['arg_accuracy']:.1%}   (n={summary['n']})")
+    print(
+        f"\npass rate {summary['pass_rate']:.1%}   argument accuracy {summary['arg_accuracy']:.1%}   (n={summary['n']})"
+    )
 
 
 if __name__ == "__main__":
