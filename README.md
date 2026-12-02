@@ -30,7 +30,8 @@ cd Chronexa
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-python src/server.py
+alembic upgrade head
+uvicorn src.api.app:app --reload
 ```
 
 Open `http://127.0.0.1:8000` for the web UI or `http://127.0.0.1:8000/docs` for interactive Swagger API docs. Run tests with `pytest` (after `pip install -r requirements-dev.txt`).

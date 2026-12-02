@@ -8,14 +8,16 @@ services:
     ports:
       - "${API_PORT:-8001}:8000"
     environment:
-      - ENVIRONMENT=production
+      - ENVIRONMENT=${ENVIRONMENT:-development}
       - HOST=0.0.0.0
       - PORT=8000
-      - DATABASE_URL=postgresql+psycopg2://chronexa_user:chronexa_password@postgres:5432/chronexa_db
-      - JWT_SECRET_KEY=change_this_to_a_secure_random_secret_in_production
-      - JWT_ALGORITHM=HS256
-      - INTEGRATION_MODE=mock
-      - CHRONEXA_OFFLINE=1
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-chronexa_dev}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-chronexa_db}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
+      - OAUTH_ENCRYPTION_KEY=${OAUTH_ENCRYPTION_KEY:-}
+      - INTEGRATION_MODE=${INTEGRATION_MODE:-mock}
+      - CHRONEXA_OFFLINE=${CHRONEXA_OFFLINE:-1}
+      - AUTO_CREATE_TABLES=${AUTO_CREATE_TABLES:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,15 +33,15 @@ services:
     container_name: chronexa-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: chronexa_user
-      POSTGRES_PASSWORD: chronexa_password
-      POSTGRES_DB: chronexa_db
+      POSTGRES_USER: ${POSTGRES_USER:-chronexa_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-chronexa_db}
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chronexa_user -d chronexa_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-chronexa_dev} -d $${POSTGRES_DB:-chronexa_db}"]
       interval: 5s
       timeout: 5s
       retries: 5

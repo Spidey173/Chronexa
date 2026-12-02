@@ -27,7 +27,7 @@ MODE="${1:-all}"
 case "$MODE" in
     serve)
         echo "=== Launching Chronexa Local Live Search Server ==="
-        $PYTHON src/server.py --port "${2:-8000}"
+        $PYTHON -m uvicorn src.api.app:app --host 127.0.0.1 --port "${2:-8000}"
         ;;
     query)
         if [ -z "$2" ]; then
