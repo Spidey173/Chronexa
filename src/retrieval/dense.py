@@ -14,12 +14,14 @@ import re
 
 logger = logging.getLogger(__name__)
 from pathlib import Path
-from typing import Dict, List, Tuple, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
+TextEmbedding: Any
 try:
-    from fastembed import TextEmbedding
+    from fastembed import TextEmbedding as _TextEmbedding
 
+    TextEmbedding = _TextEmbedding
     HAS_FASTEMBED = True
 except ImportError:
     TextEmbedding = None
@@ -77,6 +79,7 @@ class DenseRetriever:
             if bundled.exists():
                 fastembed_cache = str(bundled)
 
+        self.model: Any = None
         if HAS_FASTEMBED and TextEmbedding is not None:
             try:
                 self.model = TextEmbedding(model_name=model_name, cache_dir=fastembed_cache)
@@ -85,8 +88,6 @@ class DenseRetriever:
                 logger.warning(
                     "Could not initialize TextEmbedding (%s); falling back to cached embeddings.", e
                 )
-        else:
-            self.model = None
 
     def _text_hash(self, text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()

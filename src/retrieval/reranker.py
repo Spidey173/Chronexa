@@ -13,9 +13,11 @@ from typing import List, Tuple, Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
 
+TextCrossEncoder: Any
 try:
-    from fastembed.rerank.cross_encoder import TextCrossEncoder
+    from fastembed.rerank.cross_encoder import TextCrossEncoder as _TextCrossEncoder
 
+    TextCrossEncoder = _TextCrossEncoder
     HAS_FASTEMBED_RERANK = True
 except ImportError:
     TextCrossEncoder = None

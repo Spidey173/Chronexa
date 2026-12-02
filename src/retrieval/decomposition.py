@@ -77,27 +77,17 @@ def _call_repo_llm(prompt: str, system: str = "") -> Optional[str]:
     """Attempts to call available LLM client from the repository."""
     if is_offline_mode():
         return None
-    # 1. Try AnswerGenerator providers (OpenAI, Anthropic, Gemini, or authenticated Claude CLI)
+    # 1. Try LLMClient providers (OpenAI, Groq, Anthropic, Gemini, or authenticated Claude CLI)
     try:
-        from src.generation.generator import AnswerGenerator
+        from src.core.llm_client import LLMClient
 
-        gen = AnswerGenerator()
-        if gen.provider in ("openai", "groq"):
+        client = LLMClient()
+        if client.provider in ("openai", "groq", "anthropic", "gemini"):
             sys_prompt = (
                 system or "You are a search query decomposition engine. Output strictly valid JSON."
             )
-            return gen._call_openai(sys_prompt, prompt)
-        elif gen.provider == "anthropic":
-            sys_prompt = (
-                system or "You are a search query decomposition engine. Output strictly valid JSON."
-            )
-            return gen._call_anthropic(sys_prompt, prompt)
-        elif gen.provider == "gemini":
-            sys_prompt = (
-                system or "You are a search query decomposition engine. Output strictly valid JSON."
-            )
-            return gen._call_gemini(sys_prompt, prompt)
-        elif gen.provider == "claude-cli":
+            return client.call(sys_prompt, prompt)
+        elif client.provider == "claude-cli":
             from eval_harness.llm import ask
 
             out = ask(prompt, system=system or "You are a concise JSON-only assistant.")

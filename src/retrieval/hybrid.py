@@ -15,7 +15,7 @@ Combines:
 import logging
 import re
 from collections import defaultdict
-from typing import Any, List, Tuple, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 from eval_harness.records import Unit
@@ -75,7 +75,7 @@ class HybridRetriever:
             use_legacy_regex=self.use_legacy_regex,
         )
 
-        rrf_scores = defaultdict(float)
+        rrf_scores: defaultdict[str, float] = defaultdict(float)
         for rank, (u, _) in enumerate(bm25_hits, start=1):
             rrf_scores[u.id] += bm25_weight / (rrf_k + rank)
 
@@ -107,7 +107,7 @@ class HybridRetriever:
         """Injects adjacent segments for meeting completeness without displacing primary matches."""
         selected_ids = {u.id for u, _ in selected}
         injected = []
-        injected_per_rec = {}
+        injected_per_rec: Dict[str, int] = {}
 
         # Adjacent segments for configured multi-segment source types (limit 1 neighbor per record)
         from src.core.config import settings
@@ -363,7 +363,7 @@ class HybridRetriever:
         # Primary pool selection
         ranked_uids = sorted(rrf_scores.keys(), key=lambda uid: rrf_scores[uid], reverse=True)
         selected_main = []
-        rec_counts_main = defaultdict(int)
+        rec_counts_main: Dict[str, int] = defaultdict(int)
         deferred_main = []
         for uid in ranked_uids:
             u = unit_by_id[uid]
@@ -480,9 +480,9 @@ class HybridRetriever:
             streams.append(calendar_injected)
 
         # 5. Round-Robin Interleaving with Parent Record Diversification
-        final = []
+        final: List[Tuple[Unit, float]] = []
         final_ids = set()
-        rec_counts_final = defaultdict(int)
+        rec_counts_final: Dict[str, int] = defaultdict(int)
         stream_idx = [0] * len(streams)
 
         while len(final) < top_k:

@@ -49,7 +49,7 @@ def run_pipeline(
         visible_units = get_visible_units(as_of_dt, data_dir=data_dir)
 
         # 2. Retrieve top 20 candidates
-        if mode == "hybrid":
+        if mode == "hybrid" and retriever is not None:
             results = retriever.search(q_text, visible_units, top_k=20, as_of=as_of_str)
         else:
             bm25_idx = BM25Index(visible_units)
@@ -59,7 +59,7 @@ def run_pipeline(
         retrieved_units = [unit for unit, _ in results]
 
         # 3. Answer Generation (Phase 3)
-        if generate_answers:
+        if generate_answers and generator is not None:
             print(f"[{idx}/{len(questions)}] Generating answer for {q_id}...")
             gen_res = generator.generate(q_text, as_of_str, retrieved_units)
             answer_text = gen_res["answer"]

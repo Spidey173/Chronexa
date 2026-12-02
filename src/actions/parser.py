@@ -287,7 +287,7 @@ class ActionParser:
                 if "at " in day_raw and not time_raw:
                     time_raw = day_raw.replace("at ", "").strip()
                     day_raw = ""
-            else:
+            elif m_rem_dt2 is not None:
                 task_text = m_rem_dt2.group(1).strip()
                 day_raw = m_rem_dt2.group(2).lower().strip() if m_rem_dt2.group(2) else ""
                 time_raw = m_rem_dt2.group(3).lower().strip()

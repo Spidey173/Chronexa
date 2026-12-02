@@ -10,7 +10,7 @@ Loads records into memory, then filters strictly by `as_of` timestamp:
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Dict, List
 
 # Add project root to sys.path so eval_harness can be imported
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -23,8 +23,8 @@ from src.core.config import DATA_DIR
 from src.ingestion.chunker import load_enriched_records
 from src.retrieval.temporal import parse_iso_datetime
 
-_CACHE = {}
-_ENRICHED_CACHE = {}
+_CACHE: Dict[str, Any] = {}
+_ENRICHED_CACHE: Dict[str, Any] = {}
 
 
 def _apply_edits(text: str, newer_text: str) -> str:

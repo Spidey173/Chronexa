@@ -6,7 +6,7 @@ universal workplace synonym expansion, and parent record diversification.
 import math
 import re
 from collections import Counter, defaultdict
-from typing import List, Tuple, Dict, Set
+from typing import Dict, List, Optional, Set, Tuple
 from eval_harness.records import Unit
 
 STOPWORDS = {
@@ -404,7 +404,7 @@ class BM25Index:
         self.use_synonyms = use_synonyms
 
         self.doc_lens = []
-        self.doc_freqs = Counter()
+        self.doc_freqs: Counter[str] = Counter()
         self.doc_body_counts = []
         self.doc_head_counts = []
 
@@ -430,7 +430,7 @@ class BM25Index:
             self.idf[t] = math.log((self.N - freq + 0.5) / (freq + 0.5) + 1.0)
 
     def search_tokens(
-        self, q_tokens: List[str], entity_tokens: Set[str] = None
+        self, q_tokens: List[str], entity_tokens: Optional[Set[str]] = None
     ) -> List[Tuple[int, float]]:
         if not q_tokens:
             return []
@@ -483,7 +483,7 @@ class BM25Index:
             entities = extract_entities(query)
             hits = self.search_tokens(toks, entities)
             selected = []
-            record_counts = defaultdict(int)
+            record_counts: Dict[str, int] = defaultdict(int)
             deferred = []
             for i, score in hits:
                 u = self.units[i]
@@ -499,7 +499,7 @@ class BM25Index:
 
         sub_queries = decompose_query(query)
         entities = extract_entities(query)
-        rrf = defaultdict(float)
+        rrf: Dict[int, float] = defaultdict(float)
         RRF_K = 40
 
         for sq in sub_queries:
@@ -507,7 +507,7 @@ class BM25Index:
             sq_entities = extract_entities(sq) or entities
             hits = self.search_tokens(toks, sq_entities)
             w = 1.0 if sq == query else 0.85
-            rec_counts = defaultdict(int)
+            rec_counts: Dict[str, int] = defaultdict(int)
             rank = 1
             for idx, _ in hits:
                 u = self.units[idx]

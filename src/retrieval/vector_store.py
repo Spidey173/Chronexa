@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 import numpy as np
 
+faiss: Any
 try:
-    import faiss
+    import faiss as _faiss
 
+    faiss = _faiss
     HAS_FAISS = True
 except ImportError:
     faiss = None
@@ -98,6 +100,7 @@ class FaissVectorStore(VectorStoreRepository):
         self.hash_to_idx: Dict[str, int] = {}
         self._vectors_cache: Dict[str, np.ndarray] = {}
 
+        self.index: Any
         if HAS_FAISS:
             self.index = faiss.IndexFlatIP(dimension)
         else:

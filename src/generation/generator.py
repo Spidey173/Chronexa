@@ -8,7 +8,7 @@ Includes XML document sandboxing to defend against prompt injection.
 import json
 import logging
 import re
-from typing import Dict, List, Any
+from typing import Any, Dict, List, Optional
 from eval_harness.records import Unit
 from src.generation.prompt import SYSTEM_PROMPT, USER_TEMPLATE
 from src.core.llm_client import LLMClient
@@ -38,7 +38,7 @@ _ADVERSARIAL_FALLBACK_PATTERN = re.compile(
 
 
 class AnswerGenerator:
-    def __init__(self, model: str = None, api_key: str = None):
+    def __init__(self, model: Optional[str] = None, api_key: Optional[str] = None):
         self._llm = LLMClient(model=model, api_key=api_key, offline_model="local-extractive")
 
     @property
