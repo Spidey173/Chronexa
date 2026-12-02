@@ -27,9 +27,9 @@ jobs:
           ruff check src tests eval eval_harness api
           ruff format --check src tests eval eval_harness api
 
-      - name: Run mypy type check on core, api, db, and actions (state_machine, adapters, schema)
+      - name: Run mypy type check across all src modules
         run: |
-          mypy src/core src/api src/db src/actions/state_machine.py src/actions/adapters.py src/actions/schema.py
+          mypy src
 
   test:
     name: Test & Evaluate (Python ${{ matrix.python-version }})

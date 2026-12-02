@@ -31,24 +31,9 @@ check_untyped_defs = false
 warn_unused_ignores = true
 exclude = ["alembic/versions", "fastembed_cache", ".venv"]
 
-# TODO: Gradually enable strict typing on the remaining modules below:
-# - src.actions.{entities,executor,parser,runner}
-# - src.retrieval.*
-# - src.ingestion.*
-# - src.generation.*
-# - src.pipeline, src.server
-# - eval.*, eval_harness.*, tests.*
+# All src.* modules are type-checked; evaluation harnesses and tests remain excluded below.
 [[tool.mypy.overrides]]
 module = [
-    "src.actions.entities",
-    "src.actions.executor",
-    "src.actions.parser",
-    "src.actions.runner",
-    "src.retrieval.*",
-    "src.ingestion.*",
-    "src.generation.*",
-    "src.pipeline",
-    "src.server",
     "eval.*",
     "eval_harness.*",
     "tests.*",

@@ -44,17 +44,7 @@ def main() -> int:
         for cmd in (
             [py, "-m", "ruff", "check", "src", "tests", "eval", "eval_harness", "api"],
             [py, "-m", "ruff", "format", "--check", "src", "tests", "eval", "eval_harness", "api"],
-            [
-                py,
-                "-m",
-                "mypy",
-                "src/core",
-                "src/api",
-                "src/db",
-                "src/actions/state_machine.py",
-                "src/actions/adapters.py",
-                "src/actions/schema.py",
-            ],
+            [py, "-m", "mypy", "src"],
         ):
             rc = _run(cmd)
             if rc != 0:

@@ -20,7 +20,7 @@ test:
 lint:
 	$(PYTHON) -m ruff check src tests eval eval_harness api
 	$(PYTHON) -m ruff format --check src tests eval eval_harness api
-	$(PYTHON) -m mypy src/core src/api src/db src/actions/state_machine.py src/actions/adapters.py src/actions/schema.py
+	$(PYTHON) -m mypy src
 
 format:
 	$(PYTHON) -m ruff format src tests eval eval_harness api
