@@ -1,13 +1,17 @@
 """Shared LLM provider detection, environment loading, and HTTP/CLI client."""
-import json
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 import time
-import urllib.error
-import urllib.request
-from typing import Optional
+from typing import Any, Dict, Optional
+
+import httpx
+
+from src.core.config import is_offline_mode
+
+logger = logging.getLogger(__name__)
 
 
 def load_env_if_needed() -> None:
@@ -54,7 +58,7 @@ def ensure_certifi_ssl() -> None:
         if not os.environ.get("SSL_CERT_FILE"):
             os.environ["SSL_CERT_FILE"] = certifi.where()
     except Exception:
-        pass
+        logger.debug("certifi unavailable; using system SSL certificate bundle.")
 
 
 class LLMClient:
@@ -66,9 +70,12 @@ class LLMClient:
         api_key: Optional[str] = None,
         prefer_gemini_first: bool = False,
         offline_model: str = "none",
+        http_client: Optional[httpx.Client] = None,
     ):
         load_env_if_needed()
         ensure_certifi_ssl()
+
+        self._http_client = http_client
 
         gem_k = api_key or os.environ.get("GEMINI_API_KEY")
         self.gemini_key = gem_k if is_valid_api_key(gem_k) else None
@@ -80,9 +87,9 @@ class LLMClient:
         self.groq_key = groq_k if is_valid_api_key(groq_k) else None
 
         self.base_url: Optional[str] = None
-        self._genai = None
+        self._genai: Any = None
 
-        if os.environ.get("CHRONEXA_OFFLINE") == "1":
+        if is_offline_mode():
             self.provider = "none"
             self.model = offline_model
         elif self.groq_key:
@@ -125,11 +132,31 @@ class LLMClient:
                     self.provider = "none"
                     self.model = "none"
             except Exception:
+                logger.debug("Claude CLI availability check failed; disabling CLI provider.")
                 self.provider = "none"
                 self.model = "none"
         else:
             self.provider = "none"
             self.model = "none"
+
+    def _post_json(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
+        """Send a synchronous JSON POST request using an injected or ephemeral httpx.Client."""
+        if self._http_client is not None:
+            resp = self._http_client.post(
+                url, headers=headers, json=payload, timeout=timeout
+            )
+            resp.raise_for_status()
+            return resp
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            return resp
 
     def call_claude_cli(
         self, sys_prompt: str, user_prompt: str, timeout: int = 60
@@ -165,12 +192,13 @@ class LLMClient:
     def call_anthropic(
         self, sys_prompt: str, user_prompt: str, retries: int = 1
     ) -> str:
-        """Call Anthropic Messages API."""
+        """Call Anthropic Messages API via httpx."""
         url = "https://api.anthropic.com/v1/messages"
         headers = {
             "Content-Type": "application/json",
-            "x-api-key": self.anthropic_key,
+            "x-api-key": self.anthropic_key or "",
             "anthropic-version": "2023-06-01",
+            "User-Agent": "Chronexa/2.0",
         }
         body = {
             "model": self.model,
@@ -179,31 +207,30 @@ class LLMClient:
             "messages": [{"role": "user", "content": user_prompt}],
             "temperature": 0.0,
         }
-        data_bytes = json.dumps(body).encode("utf-8")
         for attempt in range(retries):
             try:
-                req = urllib.request.Request(
-                    url, data=data_bytes, headers=headers, method="POST"
-                )
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    return strip_json_fences(data["content"][0]["text"])
-            except Exception as e:
+                resp = self._post_json(url, headers=headers, payload=body, timeout=60.0)
+                data = resp.json()
+                text = data["content"][0]["text"]
+                if not isinstance(text, str):
+                    raise ValueError("Anthropic response text field is not a string")
+                return strip_json_fences(text)
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
                 if attempt == retries - 1:
-                    raise e
+                    raise RuntimeError(f"Anthropic API call failed: {e}") from e
                 time.sleep(2 * (attempt + 1))
         raise RuntimeError("Failed after max retries")
 
     def call_openai(
         self, sys_prompt: str, user_prompt: str, retries: int = 2
     ) -> str:
-        """Call OpenAI-compatible chat completions API (OpenAI or Groq)."""
+        """Call OpenAI-compatible chat completions API (OpenAI or Groq) via httpx."""
         url = f"{self.base_url}/chat/completions"
         auth_key = self.groq_key if self.provider == "groq" else self.openai_key
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {auth_key}",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chronexa/2.0",
+            "Authorization": f"Bearer {auth_key or ''}",
+            "User-Agent": "Chronexa/2.0",
         }
         body = {
             "model": self.model,
@@ -214,30 +241,37 @@ class LLMClient:
             "temperature": 0.0,
             "response_format": {"type": "json_object"},
         }
-        data_bytes = json.dumps(body).encode("utf-8")
         for attempt in range(retries):
             try:
-                req = urllib.request.Request(
-                    url, data=data_bytes, headers=headers, method="POST"
-                )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    return data["choices"][0]["message"]["content"]
-            except Exception as e:
-                err_str = str(e)
-                if "429" in err_str or getattr(e, "code", None) == 429:
+                resp = self._post_json(url, headers=headers, payload=body, timeout=30.0)
+                data = resp.json()
+                content = data["choices"][0]["message"]["content"]
+                if not isinstance(content, str):
+                    raise ValueError("OpenAI-compatible response content is not a string")
+                return content
+            except httpx.HTTPStatusError as e:
+                status_code = e.response.status_code
+                if status_code == 429 and attempt < retries - 1:
                     wait_s = 2.0 * (attempt + 1)
-                    if hasattr(e, "headers") and e.headers and "retry-after" in e.headers:
+                    retry_after = e.response.headers.get("retry-after")
+                    if retry_after is not None:
                         try:
-                            wait_s = min(3.0, float(e.headers["retry-after"]) + 0.5)
-                        except Exception:
-                            pass
-                    wait_s = min(4.0, wait_s)
-                    time.sleep(wait_s)
-                else:
-                    if attempt == retries - 1:
-                        raise e
-                    time.sleep(2 * (attempt + 1))
+                            wait_s = min(3.0, float(retry_after) + 0.5)
+                        except ValueError:
+                            logger.debug(
+                                "Non-numeric retry-after header received; using backoff default."
+                            )
+                    time.sleep(min(4.0, wait_s))
+                    continue
+                if attempt == retries - 1:
+                    raise RuntimeError(
+                        f"{self.provider} API HTTP {status_code} error"
+                    ) from e
+                time.sleep(2 * (attempt + 1))
+            except (httpx.RequestError, ValueError, KeyError, IndexError, TypeError) as e:
+                if attempt == retries - 1:
+                    raise RuntimeError(f"{self.provider} API call failed: {e}") from e
+                time.sleep(2 * (attempt + 1))
         raise RuntimeError("Failed after max retries")
 
     def call_gemini(
