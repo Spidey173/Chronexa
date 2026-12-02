@@ -129,3 +129,81 @@ def test_offline_fallback_generalized_arbitrary_commands():
     act4 = parser.parse("Book 45 minutes with Ben tomorrow at 3 about architecture design", "2026-09-16T10:00:00-07:00")
     assert act4[0]["type"] == "calendar.create_event"
     assert "architecture" in act4[0]["args"]["title"].lower()
+
+
+def test_gmail_send_without_bcc_valid():
+    act = {
+        "type": "gmail.send",
+        "args": {
+            "to": ["alice@example.com"],
+            "subject": "Status",
+            "body": "All checks passed.",
+        },
+    }
+    res = validate_action(act)
+    assert res["args"]["to"] == ["alice@example.com"]
+    assert "bcc" not in res["args"]
+
+
+def test_gmail_send_with_bcc_valid_and_executed():
+    from src.actions.adapters import MockAdapter
+    from src.actions.executor import ActionExecutor
+
+    act = {
+        "type": "gmail.send",
+        "args": {
+            "to": ["alice@example.com"],
+            "cc": ["bob@example.com"],
+            "bcc": ["audit@example.com", "legal@example.com"],
+            "subject": "Quarterly Update",
+            "body": "Summary attached.",
+        },
+    }
+    validated = validate_action(act)
+    assert validated["args"]["bcc"] == ["audit@example.com", "legal@example.com"]
+
+    single_bcc = validate_action(
+        {
+            "type": "gmail.send",
+            "args": {
+                "to": ["alice@example.com"],
+                "bcc": "audit@example.com",
+                "body": "Summary attached.",
+            },
+        }
+    )
+    assert single_bcc["args"]["bcc"] == ["audit@example.com"]
+
+    adapter = MockAdapter()
+    executor = ActionExecutor(adapter=adapter)
+    executor.execute_single(validated)
+    assert adapter.recorded_calls[-1]["bcc"] == ["audit@example.com", "legal@example.com"]
+
+
+def test_gmail_send_rejects_invalid_bcc_and_unsupported_args():
+    with pytest.raises(ActionValidationError) as exc_invalid:
+        validate_action(
+            {
+                "type": "gmail.send",
+                "args": {
+                    "to": ["alice@example.com"],
+                    "bcc": ["not-an-email"],
+                    "body": "Hello",
+                },
+            }
+        )
+    assert "invalid email address" in str(exc_invalid.value)
+
+    with pytest.raises(ActionValidationError) as exc_extra:
+        validate_action(
+            {
+                "type": "gmail.send",
+                "args": {
+                    "to": ["alice@example.com"],
+                    "bcc": ["audit@example.com"],
+                    "body": "Hello",
+                    "priority": "urgent",
+                },
+            }
+        )
+    assert "unauthorized extra arguments" in str(exc_extra.value)

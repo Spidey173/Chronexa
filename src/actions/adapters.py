@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 import base64
 from email.message import EmailMessage
 import json
-from typing import Dict, List, Optional, Any
+from typing import Any, Dict, List, NoReturn, Optional
 import httpx
 from src.core.config import settings
 
@@ -106,10 +106,10 @@ class IntegrationAdapter(ABC):
 class MockAdapter(IntegrationAdapter):
     """Deterministic mock adapter for testing and dry-run preview mode."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.recorded_calls: List[Dict[str, Any]] = []
 
-    def clear(self):
+    def clear(self) -> None:
         self.recorded_calls.clear()
 
     def send_slack_message(self, to: str, text: str, credentials: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -224,7 +224,7 @@ class LiveAdapter(IntegrationAdapter):
             )
         return str(token).strip()
 
-    def _handle_http_error(self, resp: httpx.Response, service_name: str):
+    def _handle_http_error(self, resp: httpx.Response, service_name: str) -> NoReturn:
         """Maps HTTP status codes to typed IntegrationError subclasses without logging secrets."""
         status = resp.status_code
         try:

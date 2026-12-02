@@ -12,18 +12,6 @@ extend-exclude = [".venv", "__pycache__", "alembic/versions", "fastembed_cache",
 select = ["E9", "F", "E713", "E741"]
 ignore = ["F403"]
 
-[tool.black]
-line-length = 100
-target-version = ["py311", "py312"]
-extend-exclude = '''
-/(
-    \.venv
-  | alembic/versions
-  | fastembed_cache
-  | \.cache
-)/
-'''
-
 [tool.mypy]
 python_version = "3.11"
 ignore_missing_imports = true
@@ -32,20 +20,21 @@ warn_unused_ignores = true
 exclude = ["alembic/versions", "fastembed_cache", ".venv"]
 
 # TODO: Gradually enable strict typing on the remaining modules below:
-# - src.actions.*
+# - src.actions.{entities,executor,parser,runner}
 # - src.retrieval.*
 # - src.ingestion.*
 # - src.generation.*
-# - src.db.*
 # - src.pipeline, src.server
 # - eval.*, eval_harness.*, tests.*
 [[tool.mypy.overrides]]
 module = [
-    "src.actions.*",
+    "src.actions.entities",
+    "src.actions.executor",
+    "src.actions.parser",
+    "src.actions.runner",
     "src.retrieval.*",
     "src.ingestion.*",
     "src.generation.*",
-    "src.db.*",
     "src.pipeline",
     "src.server",
     "eval.*",

@@ -37,7 +37,7 @@ ACTION_SPECS: Dict[str, Dict[str, Set[str]]] = {
     },
     "gmail.send": {
         "required": {"to", "body"},
-        "optional": {"subject", "cc"}
+        "optional": {"subject", "cc", "bcc"}
     },
     "calendar.create_event": {
         "required": {"title", "start", "end"},
@@ -90,7 +90,7 @@ def _validate_iso_datetime(value: Any, field_name: str) -> datetime:
         raise ActionValidationError(f"Field '{field_name}' contains invalid datetime '{value}': {e}")
 
 
-def _validate_email(email: str, field_name: str):
+def _validate_email(email: Any, field_name: str) -> None:
     if not isinstance(email, str) or not EMAIL_REGEX.match(email.strip()):
         raise ActionValidationError(f"Field '{field_name}' contains invalid email address '{email}'")
 
@@ -138,7 +138,7 @@ def validate_action(action: Dict[str, Any]) -> Dict[str, Any]:
         raise ActionValidationError(f"Action '{act_type}' contains unauthorized extra arguments: {sorted(list(extra_keys))}")
 
     # Type & constraint checks per action
-    validated_args = {}
+    validated_args: Dict[str, Any] = {}
 
     if act_type == "slack.send_message":
         to_val = args["to"]
@@ -175,6 +175,14 @@ def validate_action(action: Dict[str, Any]) -> Dict[str, Any]:
             for em in cc_list:
                 _validate_email(em, "cc")
             validated_args["cc"] = [e.strip() for e in cc_list]
+        if "bcc" in args:
+            bcc_raw = args["bcc"]
+            bcc_list = [bcc_raw] if isinstance(bcc_raw, str) else bcc_raw
+            if not isinstance(bcc_list, list):
+                raise ActionValidationError("Field 'bcc' in gmail.send must be a list of emails")
+            for em in bcc_list:
+                _validate_email(em, "bcc")
+            validated_args["bcc"] = [e.strip() for e in bcc_list]
 
     elif act_type == "calendar.create_event":
         title = args["title"]

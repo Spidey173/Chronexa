@@ -6,6 +6,7 @@ and strict rejection of unauthorized extra arguments.
 Supports Claude CLI, Anthropic, OpenAI, Gemini, and a deterministic offline fallback parser.
 """
 import json
+import logging
 import re
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timedelta
@@ -17,6 +18,8 @@ from src.retrieval.hybrid import HybridRetriever
 from src.ingestion.loader import get_visible_units
 from src.retrieval.temporal import parse_iso_datetime
 
+logger = logging.getLogger(__name__)
+
 
 SYSTEM_ACTION_PROMPT = """You are Chronexa's Action Assistant (TextOS).
 You translate natural language commands from Alex Rivera into structured dry-run action calls.
@@ -26,7 +29,7 @@ Current moment (as_of): {as_of}
 
 ALLOWED ACTION TYPES AND STRICT SCHEMAS (Extra/unknown arguments are FORBIDDEN):
 1. slack.send_message: "to" (Slack user ID like U03SARAHK or channel ID like C10RP), "text"
-2. gmail.send: "to" (list of emails), "body" (string), optional "subject", optional "cc" (list)
+2. gmail.send: "to" (list of emails), "body" (string), optional "subject", optional "cc" (list), optional "bcc" (list)
 3. calendar.create_event: "title", "start" (ISO 8601), "end" (ISO 8601), optional "attendees" (list of emails)
 4. calendar.update_event: "event_id", plus fields that change ("start", "end", etc.)
 5. reminder.create: "text", "due" (ISO 8601)
@@ -387,14 +390,14 @@ class ActionParser:
             return validated
 
         except Exception as e:
-            print(f"[ActionParser] LLM parse notice: {e}. Falling back to deterministic parser.")
+            logger.warning("LLM action parse failed (%s); falling back to deterministic parser.", e)
             # Fall back to deterministic rule-based parser
             try:
                 actions = self._fallback_parse(command, as_of_dt)
                 return validate_actions_list(actions)
             except Exception as fb_err:
                 # Never return empty success silently on error
-                print(f"[ActionParser Error] Could not parse action '{command}': {fb_err}")
+                logger.exception("Deterministic fallback could not parse action command '%s'", command)
                 return [{
                     "type": "clarify",
                     "args": {"question": f"Could not safely parse command: '{command}'. Error: {fb_err}"}
