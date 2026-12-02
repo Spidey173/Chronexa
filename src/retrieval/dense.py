@@ -65,8 +65,13 @@ class DenseRetriever:
 
         self._load_disk_cache()
         import os
+        from src.core.config import settings
 
-        fastembed_cache = os.environ.get("FASTEMBED_CACHE_PATH")
+        fastembed_cache = (
+            settings.FASTEMBED_CACHE_DIR
+            or os.environ.get("FASTEMBED_CACHE_DIR")
+            or os.environ.get("FASTEMBED_CACHE_PATH")
+        )
         if not fastembed_cache:
             bundled = ROOT_DIR / "fastembed_cache"
             if bundled.exists():

@@ -9,6 +9,7 @@
 import json
 import logging
 import re
+import tempfile
 
 logger = logging.getLogger(__name__)
 from pathlib import Path
@@ -29,7 +30,7 @@ def _get_cache_dir() -> Path:
         base.mkdir(parents=True, exist_ok=True)
         return base
     except (OSError, PermissionError):
-        tmp_dir = Path("/tmp/.cache/decomposition")
+        tmp_dir = Path(tempfile.gettempdir()) / "chronexa_cache" / "decomposition"
         try:
             tmp_dir.mkdir(parents=True, exist_ok=True)
             return tmp_dir

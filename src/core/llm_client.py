@@ -104,12 +104,20 @@ class LLMClient:
             self.provider = "anthropic"
             self.model = model or os.environ.get("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022")
         elif self.gemini_key:
-            self.provider = "gemini"
-            self.model = model or os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
-            import google.generativeai as genai
+            try:
+                import google.generativeai as genai
 
-            genai.configure(api_key=self.gemini_key)
-            self._genai = genai
+                genai.configure(api_key=self.gemini_key)
+                self._genai = genai
+                self.provider = "gemini"
+                self.model = model or os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+            except ImportError:
+                logger.warning(
+                    "GEMINI_API_KEY is set, but 'google-generativeai' is not installed. "
+                    "Install it with: pip install google-generativeai"
+                )
+                self.provider = "none"
+                self.model = offline_model
         elif shutil.which("claude"):
             try:
                 test_p = subprocess.run(

@@ -41,7 +41,13 @@ class CrossEncoderReranker:
         from pathlib import Path
 
         if not cache_dir:
-            cache_dir = os.environ.get("FASTEMBED_CACHE_PATH")
+            from src.core.config import settings
+
+            cache_dir = (
+                settings.FASTEMBED_CACHE_DIR
+                or os.environ.get("FASTEMBED_CACHE_DIR")
+                or os.environ.get("FASTEMBED_CACHE_PATH")
+            )
             if not cache_dir:
                 root_dir = Path(__file__).resolve().parent.parent.parent
                 bundled = root_dir / "fastembed_cache"

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -29,12 +30,12 @@ DATA_DIR = ROOT_DIR / "data"
 EVALS_DIR = ROOT_DIR / "evals"
 OUTPUTS_DIR = ROOT_DIR / "outputs"
 
-# Ensure output directory exists (fallback to /tmp on read-only serverless filesystems)
+# Ensure output directory exists (fallback to OS temp dir on read-only serverless filesystems)
 _config_logger = logging.getLogger(__name__)
 try:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 except (OSError, PermissionError):
-    OUTPUTS_DIR = Path("/tmp/outputs")
+    OUTPUTS_DIR = Path(tempfile.gettempdir()) / "chronexa_outputs"
     try:
         OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
