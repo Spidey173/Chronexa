@@ -235,6 +235,12 @@ def test_serve_frontend_static_assets(client):
     assert res_app.status_code == 200
     assert "javascript" in res_app.headers.get("content-type", "")
 
+    for mod in ("main.js", "api.js", "chat.js", "search.js", "demoFallback.js", "utils.js"):
+        res_mod = client.get(f"/js/{mod}")
+        assert res_mod.status_code == 200
+        assert "javascript" in res_mod.headers.get("content-type", "")
+        assert "onclick=" not in res_mod.text
+
 
 def test_frontend_honest_content_and_claims(client):
     res_root = client.get("/")
@@ -252,11 +258,13 @@ def test_frontend_honest_content_and_claims(client):
     assert "btnTrySep18" in html_content
     assert "Cross-Encoder Joint Reranking" in html_content
     assert "https://www.linkedin.com/in/pruthvir173/" in html_content
+    assert 'type="module" src="js/main.js"' in html_content
 
 
 def test_frontend_api_origin_security(client):
-    res_app = client.get("/app.js")
-    js_content = res_app.text
+    res_api = client.get("/js/api.js")
+    assert res_api.status_code == 200
+    js_content = res_api.text
 
     # Origin security and allowlist functions
     assert "isAllowedApiOrigin" in js_content
@@ -298,6 +306,39 @@ def test_cors_origin_allowlist_headers(client):
     res_rejected = client.get("/health", headers={"Origin": "https://random-untrusted-origin.com"})
     assert res_rejected.status_code == 200
     assert res_rejected.headers.get("access-control-allow-origin") is None
+
+
+def test_cors_preflight_put_and_delete_oauth_tokens(client):
+    origin = "https://chronexa17.vercel.app"
+
+    for method in ("PUT", "DELETE"):
+        res = client.options(
+            "/auth/me/oauth-tokens",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": method,
+                "Access-Control-Request-Headers": "Authorization, Content-Type",
+            },
+        )
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == origin
+        assert res.headers.get("access-control-allow-credentials") == "true"
+        allow_methods = [
+            m.strip().upper()
+            for m in res.headers.get("access-control-allow-methods", "").split(",")
+        ]
+        assert method in allow_methods
+
+    # Untrusted origin preflight must not be granted CORS allow-origin
+    res_bad = client.options(
+        "/auth/me/oauth-tokens",
+        headers={
+            "Origin": "https://untrusted-site.example",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+    assert res_bad.status_code == 400
+    assert res_bad.headers.get("access-control-allow-origin") is None
 
 
 def test_demo_mode_in_memory_proposals():
@@ -393,7 +434,44 @@ def test_health_cloud_environment_flag(client, monkeypatch):
     assert data["mode"] == "cloud_serverless"
 
 
-def test_database_auto_prune_capping():
+def test_health_endpoint_disconnected_db(client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    import src.db.session as db_session_mod
+
+    class FailingSession:
+        def __init__(self):
+            self.closed = False
+
+        def execute(self, *_args, **_kwargs):
+            raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+        def close(self):
+            self.closed = True
+
+    sessions = []
+
+    def fake_session_local():
+        sess = FailingSession()
+        sessions.append(sess)
+        return sess
+
+    monkeypatch.setattr(db_session_mod, "SessionLocal", fake_session_local)
+
+    for path in ("/health", "/api/health"):
+        res = client.get(path)
+        assert res.status_code == 503
+        body = res.json()
+        assert body["status"] == "degraded"
+        assert body["database"] == "disconnected"
+        assert "vector_store_count" in body
+        assert "corpus_size" in body
+        assert body["version"] == "2.0.0"
+
+    assert len(sessions) == 2
+    assert all(s.closed for s in sessions)
+
+
+def test_database_auto_prune_capping(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
@@ -401,6 +479,7 @@ def test_database_auto_prune_capping():
     from src.api.routes import _propose_action_impl
     from src.api.schemas import ActionProposeRequest
     from src.api.deps import EngineState
+    from src.core.config import settings
 
     test_engine = create_engine(
         "sqlite:///:memory:",
@@ -448,9 +527,17 @@ def test_database_auto_prune_capping():
             command="Open Calendar",
             as_of="2026-09-18T18:00:00-07:00"
         )
-        _propose_action_impl(req, db, engine_state, user)
 
-        # After proposing, old records are pruned so count is capped
+        # With DEMO_MODE=False and CHRONEXA_OFFLINE=False (and no VERCEL), production audit trail is NOT pruned
+        monkeypatch.setattr(settings, "DEMO_MODE", False)
+        monkeypatch.setattr(settings, "CHRONEXA_OFFLINE", False)
+        monkeypatch.delenv("VERCEL", raising=False)
+        _propose_action_impl(req, db, engine_state, user)
+        assert db.query(ActionProposal).count() == 106
+
+        # When DEMO_MODE=True (or CHRONEXA_OFFLINE=True), demo sandbox pruning caps records at <= 100
+        monkeypatch.setattr(settings, "DEMO_MODE", True)
+        _propose_action_impl(req, db, engine_state, user)
         assert db.query(ActionProposal).count() <= 100
     finally:
         db.close()
