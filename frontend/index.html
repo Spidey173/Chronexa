@@ -102,7 +102,7 @@
           <div>
             <h2 style="font-size: 1.1rem; font-weight: 700; color: #f8fafc; margin: 0 0 4px 0; display: flex; align-items: center; gap: 8px;">
               <span>⚡ Under the Hood: Full-Stack Production Architecture</span>
-              <span class="badge-pill" style="font-size: 0.7rem; padding: 2px 8px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">87 Pytest & Hypothesis Tests Passing</span>
+              <span class="badge-pill" style="font-size: 0.7rem; padding: 2px 8px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">Pytest + Hypothesis Automated Suite</span>
             </h2>
             <p style="font-size: 0.82rem; color: #94a3b8; margin: 0;">
               This web demo is a <strong>static benchmark replay</strong> for recruiter demonstration. The full repo runs a containerized FastAPI backend with PostgreSQL and disk-backed FAISS.
@@ -132,7 +132,7 @@
           <div class="hood-card" style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 12px 14px;">
             <div style="font-size: 0.75rem; text-transform: uppercase; color: #10b981; font-weight: 700; letter-spacing: 0.05em; margin-bottom: 4px;">🧪 Rigorous Verification</div>
             <div style="font-size: 0.82rem; color: #e2e8f0; line-height: 1.4;">
-              <strong>87 passing pytest tests</strong>, including <strong>Hypothesis property tests</strong> proving temporal boundaries (no future leakage) and state invariants.
+              <strong>Automated pytest &amp; Hypothesis suite</strong> verifying temporal boundaries (no future leakage), API security, migrations, and state-machine invariants.
             </div>
           </div>
 
@@ -646,8 +646,8 @@
     </div>
   </footer>
 
-  <!-- Chronexa Data & Application Logic -->
+  <!-- Chronexa Data & Modular Application Logic -->
   <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>
