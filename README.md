@@ -24,12 +24,27 @@ Python 3.11/3.12, FastAPI, SQLAlchemy, Alembic, SQLite/PostgreSQL, FastEmbed (ON
 
 ## Quick Start
 
+**macOS / Linux:**
+
 ```bash
 git clone https://github.com/Spidey173/Chronexa.git
 cd Chronexa
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+alembic upgrade head
+uvicorn src.api.app:app --reload
+```
+
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/Spidey173/Chronexa.git
+cd Chronexa
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
 alembic upgrade head
 uvicorn src.api.app:app --reload
 ```
