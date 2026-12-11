@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
     FASTEMBED_CACHE_PATH=/opt/fastembed_cache \
+    EMBEDDINGS_CACHE_DIR=/opt/chronexa_embeddings \
     CHRONEXA_OFFLINE=1
 
 # Install runtime system dependencies
@@ -15,10 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user, application directory, and model cache directory with proper ownership
+# Create non-root user, application directory, and model/embedding cache directories with proper ownership
 RUN useradd -m -u 1000 -s /bin/bash chronexa && \
-    mkdir -p /app /opt/fastembed_cache && \
-    chown -R chronexa:chronexa /app /opt/fastembed_cache /home/chronexa
+    mkdir -p /app /opt/fastembed_cache /opt/chronexa_embeddings && \
+    chown -R chronexa:chronexa /app /opt/fastembed_cache /home/chronexa && \
+    chown -R chronexa:chronexa /opt/chronexa_embeddings
 
 WORKDIR /app
 
@@ -44,6 +46,9 @@ print('FastEmbed ONNX models pre-downloaded and verified offline in', cache_dir)
 
 # Copy application source code and data assets with non-root ownership (last layer for build cache)
 COPY --chown=chronexa:chronexa . .
+
+# Pre-build dense FAISS/NPZ embedding index into EMBEDDINGS_CACHE_DIR as chronexa
+RUN python -m src.retrieval.build_index
 
 # Expose default HTTP port
 EXPOSE 8000

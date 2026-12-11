@@ -9,7 +9,9 @@ Loads records into memory, then filters strictly by `as_of` timestamp:
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy.orm import Session
 
 from src.domain import records
 from src.domain.records import Unit
@@ -90,6 +92,64 @@ def get_visible_units(as_of: Any, data_dir: Path = DATA_DIR, enriched: bool = Tr
                 speaker=getattr(u, "speaker", ""),
                 meeting_id=getattr(u, "meeting_id", ""),
                 timestamp_iso=getattr(u, "timestamp_iso", ""),
+                tenant_id=getattr(u, "tenant_id", "default"),
             )
         )
+    return out
+
+
+def get_tenant_visible_units(
+    as_of: Any,
+    db: Optional[Session] = None,
+    tenant_id: str = "default",
+    data_dir: Path = DATA_DIR,
+    enriched: bool = True,
+) -> List[Unit]:
+    """Returns tenant-isolated units visible at `as_of`.
+
+    - For tenant_id == 'default', includes the base seed corpus in `data_dir`.
+    - For non-default tenants, only returns MemoryUnit rows belonging to that tenant.
+    - Applies strict temporal filtering (event_time <= as_of, not deleted_at <= as_of).
+    """
+    as_of_dt = parse_iso_datetime(as_of)
+    out: List[Unit] = []
+    seen_ids: set[str] = set()
+
+    if db is not None:
+        from src.db.models import MemoryUnit
+
+        rows = db.query(MemoryUnit).filter(MemoryUnit.tenant_id == tenant_id).all()
+        for row in rows:
+            ev_time = parse_iso_datetime(row.event_time)
+            if ev_time > as_of_dt:
+                continue
+            if row.deleted_at is not None:
+                del_time = parse_iso_datetime(row.deleted_at)
+                if del_time <= as_of_dt:
+                    continue
+            meta = row.metadata_json or {}
+            seen_ids.add(row.unit_id)
+            out.append(
+                Unit(
+                    id=row.unit_id,
+                    record=row.record_id,
+                    time=ev_time,
+                    text=row.text,
+                    source_type=row.source_type,
+                    speaker=row.speaker,
+                    meeting_id=str(meta.get("meeting_id", "")),
+                    timestamp_iso=ev_time.isoformat(),
+                    tenant_id=row.tenant_id,
+                )
+            )
+
+    if tenant_id == "default":
+        seed_units = get_visible_units(as_of_dt, data_dir=data_dir, enriched=enriched)
+        for u in seed_units:
+            if u.id not in seen_ids:
+                out.append(u)
+
+    out.sort(
+        key=lambda u: parse_iso_datetime(u.time) if isinstance(u.time, (str, datetime)) else u.time
+    )
     return out

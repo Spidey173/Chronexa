@@ -132,7 +132,9 @@ def _create_refresh_token_row(
 def _issue_token_pair(
     db: Session, user: User, family_id: Optional[str] = None
 ) -> tuple[TokenResponse, RefreshToken]:
-    access_token = create_access_token({"sub": user.id, "email": user.email, "role": user.role})
+    access_token = create_access_token(
+        {"sub": user.id, "email": user.email, "role": user.role, "tenant_id": user.tenant_id}
+    )
     raw_refresh, refresh_row = _create_refresh_token_row(db, user.id, family_id=family_id)
     resp = TokenResponse(
         access_token=access_token,
@@ -183,13 +185,16 @@ def update_user_role(
             status_code=400, detail="Invalid role: must be viewer, operator, or admin"
         )
 
-    target_user = db.query(User).filter(User.id == user_id).first()
+    target_user = (
+        db.query(User).filter(User.id == user_id, User.tenant_id == current_user.tenant_id).first()
+    )
     if not target_user:
         raise HTTPException(status_code=404, detail=f"User '{user_id}' not found")
 
     old_role = target_user.role
     target_user.role = req.role
     audit = AuditLog(
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         action="role_change",
         resource_type="user",

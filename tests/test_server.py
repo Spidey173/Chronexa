@@ -316,10 +316,10 @@ def test_rate_limiter_exceeded_returns_429(client):
 
 
 def test_cors_origin_allowlist_headers(client):
-    # Allowed origin: chronexa17.vercel.app
-    res_allowed = client.get("/health", headers={"Origin": "https://chronexa17.vercel.app"})
+    # Allowed origin: http://localhost:3000
+    res_allowed = client.get("/health", headers={"Origin": "http://localhost:3000"})
     assert res_allowed.status_code == 200
-    assert res_allowed.headers.get("access-control-allow-origin") == "https://chronexa17.vercel.app"
+    assert res_allowed.headers.get("access-control-allow-origin") == "http://localhost:3000"
 
     # Unallowed random origin
     res_rejected = client.get("/health", headers={"Origin": "https://random-untrusted-origin.com"})
@@ -328,7 +328,7 @@ def test_cors_origin_allowlist_headers(client):
 
 
 def test_cors_preflight_put_and_delete_oauth_tokens(client):
-    origin = "https://chronexa17.vercel.app"
+    origin = "http://localhost:3000"
 
     for method in ("PUT", "DELETE"):
         res = client.options(
@@ -451,7 +451,7 @@ def test_search_rerank_toggle(client, auth_headers):
 
 
 def test_health_cloud_environment_flag(client, monkeypatch):
-    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("RENDER", "1")
     res = client.get("/health")
     assert res.status_code == 200
     data = res.json()
@@ -551,10 +551,9 @@ def test_database_auto_prune_capping(monkeypatch):
         engine_state = EngineState.get_instance(pre_warm=False)
         req = ActionProposeRequest(command="Open Calendar", as_of="2026-09-18T18:00:00-07:00")
 
-        # With DEMO_MODE=False and CHRONEXA_OFFLINE=False (and no VERCEL), production audit trail is NOT pruned
+        # With DEMO_MODE=False and CHRONEXA_OFFLINE=False, production audit trail is NOT pruned
         monkeypatch.setattr(settings, "DEMO_MODE", False)
         monkeypatch.setattr(settings, "CHRONEXA_OFFLINE", False)
-        monkeypatch.delenv("VERCEL", raising=False)
         _propose_action_impl(req, db, engine_state, user)
         assert db.query(ActionProposal).count() == 106
 

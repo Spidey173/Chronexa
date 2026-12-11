@@ -42,11 +42,7 @@ def health_check(
             vec_count = len(engine.retriever.dense.embedding_cache)
 
     is_cloud = bool(
-        os.environ.get("VERCEL")
-        or os.environ.get("VERCEL_ENV")
-        or os.environ.get("RENDER")
-        or os.environ.get("FLY_ALLOC_ID")
-        or os.environ.get("K_SERVICE")
+        os.environ.get("RENDER") or os.environ.get("FLY_ALLOC_ID") or os.environ.get("K_SERVICE")
     )
     # loopback_only was originally for local-only binding (127.0.0.1); on cloud/serverless it is False
     is_loopback = False if is_cloud else bool(getattr(settings, "LOOPBACK_ONLY", True))

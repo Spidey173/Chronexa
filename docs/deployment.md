@@ -52,10 +52,6 @@ docker build -t chronexa:latest .
 docker run -p 8000:8000 --env-file .env chronexa:latest
 ```
 
-## Vercel Serverless Deployment
-
-`scripts/deploy_backend.sh` stages `src/`, `api/index.py`, `eval_harness/`, `data/`, and `fastembed_cache/` for deployment to `chronexa-api` on Vercel with `CHRONEXA_OFFLINE=1`, `INTEGRATION_MODE=mock`, and `DEMO_MODE=1`.
-
 ## All Environment Variables (`src/core/config.py`)
 
 | Variable | Default | Description |

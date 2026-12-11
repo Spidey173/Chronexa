@@ -11,6 +11,8 @@ __pycache__
 .hypothesis
 .cache
 fastembed_cache
+data/embeddings
+.cache/embeddings
 .coverage
 htmlcov
 *.db

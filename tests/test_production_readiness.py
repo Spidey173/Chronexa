@@ -94,12 +94,15 @@ def test_alembic_upgrade_head_creates_all_five_model_tables(tmp_path):
 
     expected_tables = set(Base.metadata.tables.keys())
     assert expected_tables == {
+        "tenants",
         "users",
         "action_proposals",
         "audit_log",
         "rate_limit_records",
         "action_executions",
         "refresh_tokens",
+        "memory_units",
+        "ingestion_jobs",
     }
     assert migrated_tables == expected_tables
 

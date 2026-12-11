@@ -19,10 +19,9 @@ venv/
 htmlcov/
 scratch/
 .cache/
-.vercel
 fastembed_cache/
-deploy_backend/
-.deploy_tmp/
+data/embeddings/
+.cache/embeddings/
 outputs/
 eval/results.md
 results_*.json

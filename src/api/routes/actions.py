@@ -1,7 +1,6 @@
 """Action proposal, approval, rejection, and status endpoints."""
 
 import logging
-import os
 import uuid
 from typing import Optional
 
@@ -84,9 +83,7 @@ def _propose_action_impl(
 
     # Cap demo sandbox database writes (max 100 proposals, max 200 audit logs) to prevent storage bloat.
     # Production enterprise deployments with persistent PostgreSQL retain a complete, append-only immutable audit trail.
-    is_demo_sandbox = bool(
-        settings.DEMO_MODE or os.environ.get("VERCEL") or settings.CHRONEXA_OFFLINE
-    )
+    is_demo_sandbox = bool(settings.DEMO_MODE or settings.CHRONEXA_OFFLINE)
     if is_demo_sandbox:
         try:
             prop_count = db.query(ActionProposal).count()
@@ -125,6 +122,7 @@ def _propose_action_impl(
 
     proposal = ActionProposal(
         id=str(uuid.uuid4()),
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         command=req.command,
         as_of=req.as_of,
@@ -134,6 +132,7 @@ def _propose_action_impl(
     db.add(proposal)
 
     audit = AuditLog(
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         action="propose",
         resource_type="action_proposal",
@@ -181,11 +180,28 @@ def approve_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("operator")),
 ):
-    """Only operator+ can approve actions; atomic transition prevents double-execution."""
+    """Only operator+ in the same tenant can approve actions; atomic transition prevents double-execution."""
+    proposal = (
+        db.query(ActionProposal)
+        .filter(
+            ActionProposal.id == proposal_id, ActionProposal.tenant_id == current_user.tenant_id
+        )
+        .first()
+    )
+    if not proposal:
+        raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
+
     won = atomic_transition(db, proposal_id, "proposed", "approved")
     if not won:
         db.rollback()
-        proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
+        proposal = (
+            db.query(ActionProposal)
+            .filter(
+                ActionProposal.id == proposal_id,
+                ActionProposal.tenant_id == current_user.tenant_id,
+            )
+            .first()
+        )
         if not proposal:
             raise HTTPException(
                 status_code=404, detail=f"Action proposal '{proposal_id}' not found"
@@ -204,12 +220,11 @@ def approve_action(
             status_code=400, detail=f"Invalid proposal state '{proposal.status}' for approval"
         )
 
-    proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
-
     # Enqueue durable outbox execution job atomically in the same transaction as approval
     enqueue_action_execution(db, proposal_id=proposal_id, approver_id=current_user.id)
 
     audit = AuditLog(
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         action="approve",
         resource_type="action_proposal",
@@ -232,8 +247,14 @@ def approve_action(
 def reject_action(
     proposal_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
-    """Rejects proposal (owner, operator, or admin only) and writes to audit_log with user id."""
-    proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
+    """Rejects proposal (owner, operator, or admin in the same tenant) and writes to audit_log."""
+    proposal = (
+        db.query(ActionProposal)
+        .filter(
+            ActionProposal.id == proposal_id, ActionProposal.tenant_id == current_user.tenant_id
+        )
+        .first()
+    )
     if not proposal:
         raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
 
@@ -266,6 +287,7 @@ def reject_action(
         )
 
     audit = AuditLog(
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         action="reject",
         resource_type="action_proposal",
@@ -284,7 +306,13 @@ def reject_action(
 def get_action_proposal(
     proposal_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
-    proposal = db.query(ActionProposal).filter(ActionProposal.id == proposal_id).first()
+    proposal = (
+        db.query(ActionProposal)
+        .filter(
+            ActionProposal.id == proposal_id, ActionProposal.tenant_id == current_user.tenant_id
+        )
+        .first()
+    )
     if not proposal:
         raise HTTPException(status_code=404, detail=f"Action proposal '{proposal_id}' not found")
 

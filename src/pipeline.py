@@ -3,9 +3,10 @@
 import argparse
 import json
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from src.core.config import DATA_DIR, EVALS_DIR, OUTPUTS_DIR
+from src.domain.records import Unit
 from src.ingestion.loader import get_visible_units, _get_raw_records
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.hybrid import HybridRetriever
@@ -96,10 +97,12 @@ def search_single(
     retriever: Optional[HybridRetriever] = None,
     generator: Optional[AnswerGenerator] = None,
     rerank: Optional[bool] = None,
+    visible_units: Optional[List[Unit]] = None,
 ):
     """Executes a single ad-hoc search query with temporal filtering and grounded answer generation."""
     as_of_dt = parse_iso_datetime(as_of)
-    visible_units = get_visible_units(as_of_dt, data_dir=data_dir)
+    if visible_units is None:
+        visible_units = get_visible_units(as_of_dt, data_dir=data_dir)
 
     if mode == "hybrid":
         active_retriever = retriever or HybridRetriever()

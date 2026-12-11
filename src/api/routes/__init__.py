@@ -21,6 +21,7 @@ from src.api.routes.auth import (
 )
 from src.api.routes.common import get_demo_user, require_demo_or_401 as _require_demo_or_401
 from src.api.routes.health import router as health_router
+from src.api.routes.ingest import router as ingest_router
 from src.api.routes.oauth import (
     ALLOWED_OAUTH_TOKEN_KEYS,
     OAuthTokensStatusResponse,
@@ -35,6 +36,7 @@ router.include_router(search_router)
 router.include_router(actions_router)
 router.include_router(auth_router)
 router.include_router(oauth_router)
+router.include_router(ingest_router)
 
 __all__ = [
     "ALLOWED_OAUTH_TOKEN_KEYS",

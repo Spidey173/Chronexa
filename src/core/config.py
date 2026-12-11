@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     TRUSTED_PROXIES: Optional[str] = None
     CORS_ALLOWED_ORIGINS: Optional[str] = None
     FASTEMBED_CACHE_DIR: Optional[str] = None
+    EMBEDDINGS_CACHE_DIR: Optional[str] = None
 
     # Retrieval Source Routing (metadata-driven)
     ADJACENT_SEGMENT_SOURCE_TYPES: tuple[str, ...] = ("meeting",)
@@ -283,3 +284,20 @@ def resolve_fastembed_cache_dir(override: Optional[str] = None) -> Optional[str]
     if bundled.exists():
         return str(bundled)
     return None
+
+
+def resolve_embeddings_cache_dir(override: Optional[str] = None) -> Path:
+    """Resolve the directory used for persisted FAISS/NPZ embedding caches."""
+    candidates = (
+        override,
+        os.environ.get("EMBEDDINGS_CACHE_DIR"),
+        settings.EMBEDDINGS_CACHE_DIR,
+    )
+    for candidate in candidates:
+        if candidate and candidate.strip():
+            return Path(candidate.strip())
+
+    legacy = ROOT_DIR / "data" / "embeddings"
+    if legacy.exists():
+        return legacy
+    return ROOT_DIR / ".cache" / "embeddings"

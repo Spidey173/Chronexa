@@ -1,7 +1,6 @@
 """FastAPI Application factory and lifespan configuration."""
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -64,9 +63,9 @@ async def lifespan(app: FastAPI):
     # Pre-warm AI engines
     EngineState.get_instance(pre_warm=False)
 
-    # Start durable background action worker unless disabled or on serverless
+    # Start durable background action worker unless disabled
     action_worker: Optional[ActionWorkerLoop] = None
-    if settings.ACTION_WORKER_ENABLED and not os.environ.get("VERCEL"):
+    if settings.ACTION_WORKER_ENABLED:
         action_worker = ActionWorkerLoop()
         action_worker.start()
     try:
@@ -224,7 +223,6 @@ app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=MAX_REQUEST_BODY_B
 
 # CORS configuration: Restricted to official frontend and localhost for development
 allowed_origins = [
-    "https://chronexa17.vercel.app",
     "http://localhost:3000",
     "http://localhost:8000",
     "http://localhost:8001",

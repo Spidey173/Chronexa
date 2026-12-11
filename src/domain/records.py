@@ -46,6 +46,7 @@ class Unit:
     speaker: str = ""
     meeting_id: str = ""
     timestamp_iso: str = ""
+    tenant_id: str = "default"
 
 
 def _dt(s: Any, tz: Optional[ZoneInfo] = None) -> datetime:

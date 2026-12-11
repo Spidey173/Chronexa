@@ -6,8 +6,6 @@ Point-in-time workplace memory search and approval-gated action assistant for en
 [![Python 3.11 | 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey)](LICENSE)
 
-**Live Demo:** [chronexa17.vercel.app](https://chronexa17.vercel.app/) | **API Health:** [chronexa-api.vercel.app/health](https://chronexa-api.vercel.app/health)
-
 ![Chronexa Overview](docs/assets/chronexa-overview.png)
 ![Chronexa Interactive Assistant Chat](docs/assets/chronexa-chat-assistant.png)
 

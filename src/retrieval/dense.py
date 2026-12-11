@@ -27,24 +27,29 @@ except ImportError:
     TextEmbedding = None
     HAS_FASTEMBED = False
 
+from src.core.config import (
+    is_offline_mode,
+    resolve_embeddings_cache_dir,
+    resolve_fastembed_cache_dir,
+)
 from src.domain.records import Unit
 from src.retrieval.vector_store import VectorStoreRepository, FaissVectorStore
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-CACHE_DIR = ROOT_DIR / "data" / "embeddings"
-if not CACHE_DIR.exists():
-    CACHE_DIR = ROOT_DIR / ".cache" / "embeddings"
+CACHE_DIR = Path(resolve_embeddings_cache_dir())
 
 
 class DenseRetriever:
     def __init__(
         self,
         model_name: str = "BAAI/bge-small-en-v1.5",
-        cache_dir: Path = CACHE_DIR,
+        cache_dir: Optional[Path] = None,
         vector_store: Optional[VectorStoreRepository] = None,
     ):
         self.model_name = model_name
-        self.cache_dir = Path(cache_dir)
+        self.cache_dir = (
+            Path(cache_dir) if cache_dir is not None else Path(resolve_embeddings_cache_dir())
+        )
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
         except (OSError, PermissionError):
@@ -66,7 +71,6 @@ class DenseRetriever:
         self._hash_to_idx: Dict[str, int] = {}
 
         self._load_disk_cache()
-        from src.core.config import is_offline_mode, resolve_fastembed_cache_dir
 
         self.fastembed_cache_dir = resolve_fastembed_cache_dir()
         offline = is_offline_mode()
@@ -85,8 +89,10 @@ class DenseRetriever:
                     "Could not initialize TextEmbedding (%s); falling back to cached embeddings.", e
                 )
 
-    def _text_hash(self, text: str) -> str:
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    def _text_hash(self, text: str, tenant_id: str = "default") -> str:
+        if tenant_id == "default":
+            return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return hashlib.sha256(f"{tenant_id}\0{text}".encode("utf-8")).hexdigest()
 
     def _build_matrix(self):
         if not self.embedding_cache:
@@ -147,8 +153,8 @@ class DenseRetriever:
         """Returns True if the dense retriever has an active model or cached vectors."""
         return self.model is not None or bool(self.embedding_cache) or self.vector_store.count() > 0
 
-    def _get_embedding(self, text: str) -> Optional[np.ndarray]:
-        h = self._text_hash(text)
+    def _get_embedding(self, text: str, tenant_id: str = "default") -> Optional[np.ndarray]:
+        h = self._text_hash(text, tenant_id=tenant_id)
         if h not in self.embedding_cache:
             vec = self.vector_store.get(h)
             if vec is not None:
@@ -170,7 +176,7 @@ class DenseRetriever:
         uncached_texts = []
         uncached_hashes = []
         for u in units:
-            h = self._text_hash(u.text)
+            h = self._text_hash(u.text, tenant_id=getattr(u, "tenant_id", "default"))
             if h not in self.embedding_cache and not self.vector_store.contains(h):
                 uncached_texts.append(u.text)
                 uncached_hashes.append(h)
@@ -223,7 +229,7 @@ class DenseRetriever:
             row_indices = []
             valid_units = []
             for u in units:
-                h = self._text_hash(u.text)
+                h = self._text_hash(u.text, tenant_id=getattr(u, "tenant_id", "default"))
                 idx = self._hash_to_idx.get(h)
                 if idx is not None:
                     row_indices.append(idx)
@@ -242,13 +248,14 @@ class DenseRetriever:
         doc_embs = []
         valid_units = []
         for u in units:
-            h = self._text_hash(u.text)
+            t_id = getattr(u, "tenant_id", "default")
+            h = self._text_hash(u.text, tenant_id=t_id)
             emb = self.embedding_cache.get(h) or self.vector_store.get(h)
             if emb is not None and np.any(emb):
                 doc_embs.append(emb)
                 valid_units.append(u)
             elif self.model is not None:
-                emb = self._get_embedding(u.text)
+                emb = self._get_embedding(u.text, tenant_id=t_id)
                 if emb is not None and np.any(emb):
                     doc_embs.append(emb)
                     valid_units.append(u)

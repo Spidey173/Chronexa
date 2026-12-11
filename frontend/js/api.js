@@ -6,7 +6,6 @@ import { escapeHtml, showToast } from './utils.js';
 export const ALLOWED_API_HOSTS = new Set([
   'localhost',
   '127.0.0.1',
-  'chronexa-api.vercel.app',
 ]);
 
 export function isAllowedApiOrigin(urlStr) {
@@ -70,13 +69,13 @@ function resolveInitialApiUrl() {
     if (stored) initialApi = sanitizeApiUrl(stored);
   }
   if (!initialApi) {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+    if (window.location.origin && window.location.origin !== 'null') {
       initialApi = window.location.origin;
     } else {
-      initialApi = 'https://chronexa-api.vercel.app';
+      initialApi = 'http://localhost:8000';
     }
   }
-  return initialApi || 'https://chronexa-api.vercel.app';
+  return initialApi || 'http://localhost:8000';
 }
 
 window.CHRONEXA_LIVE = false;
@@ -86,7 +85,7 @@ let isInitialCheck = true;
 let isChecking = false;
 
 export function getApiBaseUrl() {
-  return window.CHRONEXA_API_URL || 'https://chronexa-api.vercel.app';
+  return window.CHRONEXA_API_URL || 'http://localhost:8000';
 }
 
 export function isLiveBackend() {
@@ -96,7 +95,7 @@ export function isLiveBackend() {
 export function promptConfigureApi() {
   const current = getApiBaseUrl();
   const entered = window.prompt(
-    'Enter Chronexa Backend API Base URL (e.g. https://chronexa-api.vercel.app or http://localhost:8000):',
+    'Enter Chronexa Backend API Base URL (e.g. http://localhost:8000):',
     current
   );
   if (entered !== null) {
@@ -129,7 +128,7 @@ export function updateWakingBanner() {
       <span style="color: #eab308;">⚡ WAKING UP CONTAINER BACKEND... (~10-15s)</span>
     </div>
     <div style="font-family: var(--font-mono); font-size: 0.75rem; color: #fef08a; display: flex; align-items: center; gap: 8px;">
-      <span>Target: <code>${escapeHtml(targetUrl)}</code> · Initializing serverless instance...</span>
+      <span>Target: <code>${escapeHtml(targetUrl)}</code> · Initializing backend instance...</span>
     </div>
   `;
 }
@@ -181,8 +180,7 @@ export async function checkLiveBackend(isRetry = false) {
   isChecking = true;
 
   const baseUrl = getApiBaseUrl();
-  const isRemote =
-    baseUrl && (baseUrl.includes('vercel.app') || baseUrl.startsWith('https://'));
+  const isRemote = baseUrl && baseUrl.startsWith('https://');
 
   if (isInitialCheck && isRemote && !window.CHRONEXA_LIVE) {
     updateWakingBanner();
