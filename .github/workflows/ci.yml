@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint:
+    name: Code Quality, Format & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lint and type-check tools
+        run: pip install "ruff>=0.6.0" "mypy>=1.11.0" -r requirements.txt
+
+      - name: Run ruff lint and format checks
+        run: |
+          ruff check src tests eval eval_harness api
+          ruff format --check src tests eval eval_harness api
+
+      - name: Run mypy type check across all src modules
+        run: |
+          mypy src
+
+  test:
+    name: Test & Evaluate (Python ${{ matrix.python-version }})
+    needs: [lint]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    env:
+      PYTHONPATH: "eval_harness:."
+      CHRONEXA_OFFLINE: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run automated tests (including security suite) with coverage
+        run: |
+          pytest tests/ -v --cov=src --cov-report=term-missing --cov-report=xml
+
+      - name: Run action assistant benchmark
+        run: |
+          mkdir -p outputs
+          python src/actions/runner.py --commands evals/actions_train.jsonl --output outputs/actions_train_predictions.jsonl --offline
+          python eval_harness/score_actions.py --gold evals/actions_train.jsonl --predictions outputs/actions_train_predictions.jsonl
+
+      - name: Run memory retrieval & temporal boundary benchmark
+        run: |
+          mkdir -p outputs
+          python src/pipeline.py --mode hybrid --output outputs/memory_train_answers.jsonl
+          python eval_harness/score_retrieval.py --gold evals/memory_train.jsonl --answers outputs/memory_train_answers.jsonl
+          python eval_harness/score_memory.py --gold evals/memory_train.jsonl --answers outputs/memory_train_answers.jsonl --judge none
+
+  build-image:
+    name: Build Container Image
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Image
+        run: |
+          docker build -t chronexa:latest .

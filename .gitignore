@@ -1,0 +1,32 @@
+# Environment & Secrets
+.env
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.DS_Store
+
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Cache & Generated Output directories
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+scratch/
+.cache/
+.vercel
+fastembed_cache/
+deploy_backend/
+.deploy_tmp/
+outputs/
+eval/results.md
+results_*.json
+
+*.db
+*.sqlite
+*.sqlite3
