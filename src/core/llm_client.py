@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from src.core.config import is_offline_mode
+from src.core.config import RETIRED_LLM_MODELS, is_offline_mode
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,13 @@ class LLMClient:
             )
         elif self.anthropic_key:
             self.provider = "anthropic"
-            self.model = model or os.environ.get("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022")
+            self.model = model or os.environ.get("ANTHROPIC_MODEL") or "claude-haiku-4-5-20251001"
+            if self.model in RETIRED_LLM_MODELS:
+                logger.warning(
+                    "Configured Anthropic model '%s' is retired; recommended replacement is '%s'.",
+                    self.model,
+                    RETIRED_LLM_MODELS[self.model],
+                )
         elif self.gemini_key:
             try:
                 import google.generativeai as genai

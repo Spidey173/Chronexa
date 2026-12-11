@@ -11,9 +11,9 @@ Enforces strict schemas for all dry-run actions:
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Set
-from zoneinfo import ZoneInfo
 
-LOCAL_TZ = ZoneInfo("America/Los_Angeles")
+from src.domain.records import LOCAL_TZ as LOCAL_TZ, get_workspace_tz
+
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Allowlisted action types
@@ -66,8 +66,8 @@ def _validate_iso_datetime(value: Any, field_name: str) -> datetime:
     try:
         dt = datetime.fromisoformat(s)
         if dt.tzinfo is None:
-            # Default naive datetimes to Alex's local workspace timezone
-            dt = dt.replace(tzinfo=LOCAL_TZ)
+            # Default naive datetimes to the configured workspace timezone
+            dt = dt.replace(tzinfo=get_workspace_tz())
         return dt
     except Exception as e:
         raise ActionValidationError(

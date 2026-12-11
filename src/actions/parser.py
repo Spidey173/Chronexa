@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from src.actions.entities import EntityResolver
 from src.actions.schema import validate_actions_list, ActionValidationError
 from src.core.llm_client import LLMClient
+from src.domain.records import get_workspace_tz
 from src.retrieval.hybrid import HybridRetriever
 from src.ingestion.loader import get_visible_units
 from src.retrieval.temporal import parse_iso_datetime
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 SYSTEM_ACTION_PROMPT = """You are Chronexa's Action Assistant (TextOS).
 You translate natural language commands from Alex Rivera into structured dry-run action calls.
 
-Timezone: America/Los_Angeles (-07:00). All datetimes MUST be ISO 8601 with offset, e.g. 2026-09-18T15:00:00-07:00.
+Timezone: {timezone_name} ({timezone_offset}). All datetimes MUST be ISO 8601 with offset, e.g. 2026-09-18T15:00:00{timezone_offset}.
 Current moment (as_of): {as_of}
 
 ALLOWED ACTION TYPES AND STRICT SCHEMAS (Extra/unknown arguments are FORBIDDEN):
@@ -92,10 +93,9 @@ class ActionParser:
         """
         c_lower = command.lower().strip()
         tz_str = as_of_dt.strftime("%z")
-        if tz_str:
-            tz_formatted = f"{tz_str[:3]}:{tz_str[3:]}"
-        else:
-            tz_formatted = "-07:00"
+        if not tz_str:
+            tz_str = as_of_dt.replace(tzinfo=get_workspace_tz()).strftime("%z")
+        tz_formatted = f"{tz_str[:3]}:{tz_str[3:]}" if tz_str else "+00:00"
 
         # 1. Destructive actions -> confirm
         if re.search(r"\b(delete|drop|purge|wipe|destroy|clear all|remove all)\b", c_lower):
@@ -420,9 +420,15 @@ class ActionParser:
         mem_hits = self.retriever.search(command, visible_units, top_k=5)
         mem_context = "\n".join([f"- {u.text}" for u, _ in mem_hits])
 
+        ws_tz = get_workspace_tz()
+        tz_str = as_of_dt.astimezone(ws_tz).strftime("%z")
+        tz_offset = f"{tz_str[:3]}:{tz_str[3:]}" if tz_str else "+00:00"
         known_entities_str = self.entities.format_entities_for_prompt()
         sys_prompt = SYSTEM_ACTION_PROMPT.format(
-            as_of=target_as_of, known_entities=known_entities_str
+            as_of=target_as_of,
+            timezone_name=ws_tz.key,
+            timezone_offset=tz_offset,
+            known_entities=known_entities_str,
         )
         user_prompt = f"Command: {command}\n\nRelevant Memory Context:\n{mem_context}\n\nJSON Action Response:"
 

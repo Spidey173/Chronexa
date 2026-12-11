@@ -6,7 +6,8 @@ import secrets
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _TRUTHY_BOOL_VALUES = {"1", "true", "t", "yes", "y", "on"}
@@ -81,9 +82,10 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
     OAUTH_ENCRYPTION_KEY: Optional[str] = None
 
-    # Runtime Modes
+    # Runtime Modes & Workspace Locale
     CHRONEXA_OFFLINE: bool = False
     INTEGRATION_MODE: str = "mock"  # "mock" or "live"
+    WORKSPACE_TIMEZONE: str = "America/Los_Angeles"
 
     # Durable Action Execution Worker
     ACTION_EXECUTION_MAX_ATTEMPTS: int = 3
@@ -102,7 +104,7 @@ class Settings(BaseSettings):
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
 
     ANTHROPIC_API_KEY: Optional[str] = None
-    ANTHROPIC_MODEL: str = "claude-3-5-haiku-20241022"
+    ANTHROPIC_MODEL: str = "claude-haiku-4-5-20251001"
 
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-flash-latest"
@@ -115,6 +117,15 @@ class Settings(BaseSettings):
     CALENDAR_CREDENTIALS: Optional[str] = None
 
     def model_post_init(self, __context: object) -> None:
+        tz_name = (self.WORKSPACE_TIMEZONE or "").strip() or "America/Los_Angeles"
+        try:
+            ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid WORKSPACE_TIMEZONE '{tz_name}': must be a valid IANA timezone name."
+            ) from exc
+        self.WORKSPACE_TIMEZONE = tz_name
+
         if not (self.JWT_SECRET_KEY or "").strip():
             if (self.ENVIRONMENT or "").strip().lower() != "production":
                 self.JWT_SECRET_KEY = secrets.token_urlsafe(48)
@@ -174,6 +185,62 @@ def validate_production_security(cfg: Optional[Settings] = None) -> None:
             raise RuntimeError(
                 "Production startup blocked: OAUTH_ENCRYPTION_KEY is not a valid Fernet key."
             ) from exc
+
+
+# Known retired upstream LLM models mapped to their official replacements.
+RETIRED_LLM_MODELS: Dict[str, str] = {
+    "claude-3-5-haiku-20241022": "claude-haiku-4-5-20251001",
+}
+
+
+def validate_runtime_config(cfg: Optional[Settings] = None) -> None:
+    """Validate runtime timezone and LLM model configuration on startup."""
+    active = cfg or settings
+
+    tz_name = (os.environ.get("WORKSPACE_TIMEZONE") or active.WORKSPACE_TIMEZONE or "").strip()
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise RuntimeError(
+            f"Startup blocked: invalid WORKSPACE_TIMEZONE '{tz_name}'. "
+            "Set WORKSPACE_TIMEZONE to a valid IANA timezone (e.g., 'UTC', 'America/Los_Angeles')."
+        ) from exc
+
+    model_fields = (
+        ("GROQ_MODEL", active.GROQ_MODEL),
+        ("OPENAI_MODEL", active.OPENAI_MODEL),
+        ("ANTHROPIC_MODEL", active.ANTHROPIC_MODEL),
+        ("GEMINI_MODEL", active.GEMINI_MODEL),
+        ("CLAUDE_MODEL", active.CLAUDE_MODEL),
+    )
+    for env_name, model_value in model_fields:
+        resolved = (os.environ.get(env_name) or model_value or "").strip()
+        if not resolved:
+            raise RuntimeError(f"Startup blocked: {env_name} must not be empty.")
+        replacement = RETIRED_LLM_MODELS.get(resolved)
+        if replacement:
+            _config_logger.warning(
+                "%s is set to retired model '%s'; migrate to '%s'.",
+                env_name,
+                resolved,
+                replacement,
+            )
+
+
+def get_workspace_timezone(override: Optional[str] = None) -> ZoneInfo:
+    """Resolve and validate the active workspace IANA ZoneInfo."""
+    raw = (
+        override
+        if override is not None
+        else (os.environ.get("WORKSPACE_TIMEZONE") or settings.WORKSPACE_TIMEZONE)
+    )
+    name = (raw or "America/Los_Angeles").strip()
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid WORKSPACE_TIMEZONE '{name}': must be a valid IANA timezone name."
+        ) from exc
 
 
 @lru_cache()

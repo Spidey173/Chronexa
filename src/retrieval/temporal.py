@@ -9,27 +9,26 @@ import re
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
-from typing import List, Tuple, Set, Any
+from typing import Any, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 try:
     import dateparser
 except ImportError:
     dateparser = None
-from src.domain.records import Unit
-
-LOCAL_TZ = ZoneInfo("America/Los_Angeles")
+from src.domain.records import LOCAL_TZ as LOCAL_TZ, Unit, get_workspace_tz
 
 
-def parse_iso_datetime(val: Any) -> datetime:
+def parse_iso_datetime(val: Any, tz: Optional[ZoneInfo] = None) -> datetime:
     """Parses an ISO datetime string or datetime object into an offset-aware datetime.
 
-    If naive, explicitly assigns the workspace timezone (America/Los_Angeles).
+    If naive, explicitly assigns the active workspace timezone (configured via WORKSPACE_TIMEZONE).
     Supports strings with 'Z', offsets, or bare dates (YYYY-MM-DD).
     """
+    active_tz = tz or get_workspace_tz()
     if isinstance(val, datetime):
         if val.tzinfo is None:
-            return val.replace(tzinfo=LOCAL_TZ)
+            return val.replace(tzinfo=active_tz)
         return val
 
     s = str(val).strip()
@@ -47,7 +46,7 @@ def parse_iso_datetime(val: Any) -> datetime:
 
     dt = datetime.fromisoformat(normalized)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=LOCAL_TZ)
+        dt = dt.replace(tzinfo=active_tz)
     return dt
 
 

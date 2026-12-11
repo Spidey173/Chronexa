@@ -152,7 +152,7 @@ def test_anthropic_success_strips_fences_and_sends_expected_headers(monkeypatch)
     _isolate_llm_env(
         monkeypatch,
         ANTHROPIC_API_KEY="sk-ant-test-key",
-        ANTHROPIC_MODEL="claude-3-5-haiku-20241022",
+        ANTHROPIC_MODEL="claude-haiku-4-5-20251001",
     )
 
     with respx.mock(assert_all_called=True) as mock:
@@ -177,7 +177,7 @@ def test_anthropic_success_strips_fences_and_sends_expected_headers(monkeypatch)
 
     payload = json.loads(req.read().decode("utf-8"))
     assert payload == {
-        "model": "claude-3-5-haiku-20241022",
+        "model": "claude-haiku-4-5-20251001",
         "max_tokens": 1024,
         "system": "System prompt",
         "messages": [{"role": "user", "content": "User prompt"}],

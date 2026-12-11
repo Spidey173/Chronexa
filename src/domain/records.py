@@ -8,13 +8,32 @@ Standard library only so the domain layer has zero dependencies on infrastructur
 """
 
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
-from zoneinfo import ZoneInfo
+from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-LOCAL_TZ = ZoneInfo("America/Los_Angeles")
+DEFAULT_WORKSPACE_TIMEZONE = "America/Los_Angeles"
+
+
+def get_workspace_tz(tz_name: Optional[str] = None) -> ZoneInfo:
+    """Return a validated IANA ZoneInfo for the workspace timezone."""
+    raw = tz_name if tz_name is not None else os.environ.get("WORKSPACE_TIMEZONE")
+    name = (raw or DEFAULT_WORKSPACE_TIMEZONE).strip()
+    if not name:
+        name = DEFAULT_WORKSPACE_TIMEZONE
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid WORKSPACE_TIMEZONE '{name}': must be a valid IANA timezone name "
+            "(e.g., 'UTC', 'America/Los_Angeles', 'Asia/Kolkata')."
+        ) from exc
+
+
+LOCAL_TZ = get_workspace_tz()
 
 
 @dataclass
@@ -29,10 +48,10 @@ class Unit:
     timestamp_iso: str = ""
 
 
-def _dt(s: Any) -> datetime:
+def _dt(s: Any, tz: Optional[ZoneInfo] = None) -> datetime:
     d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
     if d.tzinfo is None:
-        d = d.replace(tzinfo=LOCAL_TZ)
+        d = d.replace(tzinfo=tz or get_workspace_tz())
     return d
 
 
@@ -248,12 +267,13 @@ def context(data_dir: str | Path) -> Dict[str, Any]:
     return {"avail": avail, "record_of": record_of, "words": words, "deleted": deleted}
 
 
-def visible(data_dir: str | Path, as_of: Any) -> List[Unit]:
+def visible(data_dir: str | Path, as_of: Any, tz: Optional[ZoneInfo] = None) -> List[Unit]:
     """Units a system could know at `as_of`: delivered by then, not deleted by then, edits applied."""
     units, deleted, edits = load(data_dir)
-    as_of_dt = as_of if isinstance(as_of, datetime) else _dt(as_of)
+    active_tz = tz or get_workspace_tz()
+    as_of_dt = as_of if isinstance(as_of, datetime) else _dt(as_of, tz=active_tz)
     if as_of_dt.tzinfo is None:
-        as_of_dt = as_of_dt.replace(tzinfo=LOCAL_TZ)
+        as_of_dt = as_of_dt.replace(tzinfo=active_tz)
     out: List[Unit] = []
     for u in units:
         if u.time > as_of_dt or (u.id in deleted and deleted[u.id] <= as_of_dt):

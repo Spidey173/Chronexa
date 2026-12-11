@@ -12,7 +12,12 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.actions.worker import ActionWorkerLoop
-from src.core.config import settings, ROOT_DIR, validate_production_security
+from src.core.config import (
+    settings,
+    ROOT_DIR,
+    validate_production_security,
+    validate_runtime_config,
+)
 from src.api.rate_limit import SlidingWindowRateLimiter, extract_client_ip
 from src.api.routes import router
 from src.api.deps import EngineState
@@ -42,8 +47,9 @@ def reset_rate_limits() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Fail fast if production secrets or security settings are misconfigured
+    # Fail fast if production secrets or runtime configuration (timezone/models) are misconfigured
     validate_production_security(settings)
+    validate_runtime_config(settings)
 
     # Alembic migrations are authoritative for schema management.
     # Only allow automatic create_all() in non-production when explicitly enabled.

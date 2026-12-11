@@ -73,9 +73,10 @@ docker run -p 8000:8000 --env-file .env chronexa:latest
 | `OAUTH_ENCRYPTION_KEY` | `None` | Fernet key for encrypting stored user OAuth tokens at rest (required in production) |
 | `CHRONEXA_OFFLINE` | `False` | Boolean (`0`/`1`/`true`/`false`/`yes`/`no`); disables external LLM API calls when true |
 | `INTEGRATION_MODE` | `mock` | `mock` or `live` |
+| `WORKSPACE_TIMEZONE` | `America/Los_Angeles` | Valid IANA timezone for naive timestamps and action prompts |
 | `GROQ_API_KEY` / `GROQ_MODEL` | `None` / `qwen/qwen3.8-27b` | Groq credentials and model |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_BASE_URL` | `None` / `gpt-4o-mini` / OpenAI URL | OpenAI-compatible config |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `None` / `claude-3-5-haiku-20241022` | Anthropic config |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | `None` / `claude-haiku-4-5-20251001` | Anthropic config |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | `None` / `gemini-flash-latest` | Google Gemini config |
 | `CLAUDE_MODEL` | `haiku` | Claude CLI fallback model |
 | `SLACK_BOT_TOKEN` / `GMAIL_CREDENTIALS` / `CALENDAR_CREDENTIALS` | `None` | Fallback integration credentials |

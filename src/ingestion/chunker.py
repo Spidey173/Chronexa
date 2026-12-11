@@ -14,16 +14,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Tuple, Any
 
-from src.domain.records import Unit
-from zoneinfo import ZoneInfo
-
-LOCAL_TZ = ZoneInfo("America/Los_Angeles")
+from src.domain.records import LOCAL_TZ as LOCAL_TZ, Unit, get_workspace_tz
 
 
 def _dt(s) -> datetime:
     d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
     if d.tzinfo is None:
-        d = d.replace(tzinfo=LOCAL_TZ)
+        d = d.replace(tzinfo=get_workspace_tz())
     return d
 
 
