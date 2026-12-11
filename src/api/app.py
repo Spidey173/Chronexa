@@ -65,7 +65,99 @@ app = FastAPI(
 )
 
 
-# Custom CORS & Security Middleware
+class _RequestBodyTooLargeError(Exception):
+    """Internal sentinel raised when streamed ASGI request body exceeds MAX_REQUEST_BODY_BYTES."""
+
+
+class RequestBodyLimitMiddleware:
+    """Pure ASGI middleware enforcing a strict request body byte limit without buffering unbounded payloads.
+
+    Enforces limits on:
+    - Explicit Content-Length headers (fast rejection with HTTP 413; malformed headers with HTTP 400)
+    - Chunked transfer-encoding or requests omitting Content-Length while consuming ASGI receive()
+    """
+
+    def __init__(self, app_asgi, max_body_bytes: int = MAX_REQUEST_BODY_BYTES):
+        self.app = app_asgi
+        self.max_body_bytes = max_body_bytes
+
+    async def _send_json_error(self, send, status_code: int, message: str) -> None:
+        resp = JSONResponse(
+            status_code=status_code,
+            content={"error": message, "detail": message, "status": "error"},
+        )
+        await resp({"type": "http"}, None, send)  # type: ignore[arg-type]
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # 1. Fast check on Content-Length header when provided
+        for header_name, header_val in scope.get("headers", ()):
+            if header_name.lower() == b"content-length":
+                try:
+                    declared = int(header_val.decode("latin-1").strip())
+                except ValueError:
+                    await self._send_json_error(
+                        send, status.HTTP_400_BAD_REQUEST, "Invalid Content-Length header"
+                    )
+                    return
+                if declared < 0:
+                    await self._send_json_error(
+                        send, status.HTTP_400_BAD_REQUEST, "Invalid Content-Length header"
+                    )
+                    return
+                if declared > self.max_body_bytes:
+                    await self._send_json_error(
+                        send,
+                        status.HTTP_413_CONTENT_TOO_LARGE,
+                        f"Payload Too Large: Maximum allowed body is {self.max_body_bytes} bytes.",
+                    )
+                    return
+                break
+
+        # 2. Streaming enforcement while consuming ASGI body chunks
+        bytes_received = 0
+        body_too_large = False
+        response_started = False
+        sent_413 = False
+        err_msg = f"Payload Too Large: Maximum allowed body is {self.max_body_bytes} bytes."
+
+        async def limited_receive():
+            nonlocal bytes_received, body_too_large
+            message = await receive()
+            if message.get("type") == "http.request":
+                chunk = message.get("body", b"")
+                bytes_received += len(chunk)
+                if bytes_received > self.max_body_bytes:
+                    body_too_large = True
+                    raise _RequestBodyTooLargeError()
+            return message
+
+        async def tracking_send(message):
+            nonlocal response_started, sent_413
+            if body_too_large:
+                # An inner handler (e.g. FastAPI body parser) caught the exception and tried to send 400/500.
+                # Suppress it and emit a single clean 413 response instead.
+                if not sent_413 and not response_started:
+                    sent_413 = True
+                    response_started = True
+                    await self._send_json_error(send, status.HTTP_413_CONTENT_TOO_LARGE, err_msg)
+                return
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _RequestBodyTooLargeError:
+            if not response_started and not sent_413:
+                sent_413 = True
+                await self._send_json_error(send, status.HTTP_413_CONTENT_TOO_LARGE, err_msg)
+
+
+# Custom Security & Rate-Limiting Middleware
 @app.middleware("http")
 async def security_and_limits_middleware(request: Request, call_next):
     # 1. Block access to hidden files (.env, .git) and internal source/data directories
@@ -98,25 +190,6 @@ async def security_and_limits_middleware(request: Request, call_next):
             },
         )
 
-    # 3. Enforce maximum request body size (64 KB)
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            if int(content_length) > MAX_REQUEST_BODY_BYTES:
-                return JSONResponse(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    content={
-                        "error": f"Payload Too Large: Maximum allowed body is {MAX_REQUEST_BODY_BYTES} bytes.",
-                        "detail": f"Payload Too Large: Maximum allowed body is {MAX_REQUEST_BODY_BYTES} bytes.",
-                        "status": "error",
-                    },
-                )
-        except ValueError:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"error": "Invalid Content-Length header", "status": "error"},
-            )
-
     response = await call_next(request)
 
     # 3. Security headers
@@ -124,6 +197,10 @@ async def security_and_limits_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
 
     return response
+
+
+# Enforce streaming 64 KB request body limit at the outermost ASGI layer
+app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=MAX_REQUEST_BODY_BYTES)
 
 
 # CORS configuration: Restricted to official frontend and localhost for development

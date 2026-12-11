@@ -2,6 +2,7 @@
 
 import logging
 import os
+import secrets
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -74,9 +75,10 @@ class Settings(BaseSettings):
     CALENDAR_SOURCE_TYPES: tuple[str, ...] = ("calendar",)
 
     # Auth & Security
-    JWT_SECRET_KEY: str = "chronexa-insecure-dev-secret-key-change-in-prod"
+    JWT_SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
-    JWT_EXPIRE_MINUTES: int = 1440  # 24 hours
+    JWT_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 14
     OAUTH_ENCRYPTION_KEY: Optional[str] = None
 
     # Runtime Modes
@@ -103,6 +105,16 @@ class Settings(BaseSettings):
     SLACK_BOT_TOKEN: Optional[str] = None
     GMAIL_CREDENTIALS: Optional[str] = None
     CALENDAR_CREDENTIALS: Optional[str] = None
+
+    def model_post_init(self, __context: object) -> None:
+        if not (self.JWT_SECRET_KEY or "").strip():
+            if (self.ENVIRONMENT or "").strip().lower() != "production":
+                self.JWT_SECRET_KEY = secrets.token_urlsafe(48)
+                _config_logger.warning(
+                    "JWT_SECRET_KEY not configured for %s environment; generated an ephemeral "
+                    "runtime secret (tokens will not persist across restarts).",
+                    self.ENVIRONMENT,
+                )
 
 
 DEFAULT_DEV_JWT_SECRET = "chronexa-insecure-dev-secret-key-change-in-prod"

@@ -99,6 +99,7 @@ def test_alembic_upgrade_head_creates_all_five_model_tables(tmp_path):
         "audit_log",
         "rate_limit_records",
         "action_executions",
+        "refresh_tokens",
     }
     assert migrated_tables == expected_tables
 
