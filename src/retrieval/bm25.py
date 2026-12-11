@@ -5,9 +5,9 @@ universal workplace synonym expansion, and parent record diversification.
 
 import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from typing import Dict, List, Optional, Set, Tuple
-from src.domain.records import Unit
+from src.domain.records import Unit, get_workspace_tz
 
 STOPWORDS = {
     "a",
@@ -294,15 +294,23 @@ def extract_entities(query: str) -> Set[str]:
     return entities
 
 
-_PASSAGE_TOKEN_CACHE: Dict[Tuple[str, int], Tuple[List[str], List[str]]] = {}
+_MAX_PASSAGE_TOKEN_CACHE = 10000
+_PASSAGE_TOKEN_CACHE: OrderedDict[Tuple[str, int, str], Tuple[List[str], List[str]]] = OrderedDict()
 
 
 def get_passage_tokens(unit: Unit) -> Tuple[List[str], List[str]]:
-    """Cached passage tokenization to prevent redundant stemmer/regex loops."""
-    key = (unit.id, hash(unit.text))
-    if key not in _PASSAGE_TOKEN_CACHE:
-        _PASSAGE_TOKEN_CACHE[key] = tokenize_passage(unit)
-    return _PASSAGE_TOKEN_CACHE[key]
+    """Bounded LRU passage tokenization cache to prevent redundant stemmer/regex loops."""
+    tz_key = get_workspace_tz().key
+    key = (unit.id, hash(unit.text), tz_key)
+    cached = _PASSAGE_TOKEN_CACHE.get(key)
+    if cached is not None:
+        _PASSAGE_TOKEN_CACHE.move_to_end(key)
+        return cached
+    tokens = tokenize_passage(unit)
+    _PASSAGE_TOKEN_CACHE[key] = tokens
+    while len(_PASSAGE_TOKEN_CACHE) > _MAX_PASSAGE_TOKEN_CACHE:
+        _PASSAGE_TOKEN_CACHE.popitem(last=False)
+    return tokens
 
 
 def tokenize_passage(unit: Unit) -> Tuple[List[str], List[str]]:
@@ -326,9 +334,15 @@ def tokenize_passage(unit: Unit) -> Tuple[List[str], List[str]]:
     ]
     b_tokens.extend([stem_word(t) for t in extract_dates(body_text)])
 
-    # Index unit.time metadata directly into body tokens
+    # Index unit.time metadata normalized to the active workspace timezone
     if hasattr(unit, "time") and unit.time:
-        iso_date = unit.time.strftime("%Y-%m-%d")
+        ws_tz = get_workspace_tz()
+        local_dt = (
+            unit.time.astimezone(ws_tz)
+            if unit.time.tzinfo is not None
+            else unit.time.replace(tzinfo=ws_tz)
+        )
+        iso_date = local_dt.strftime("%Y-%m-%d")
         b_tokens.extend([stem_word(t) for t in extract_dates(iso_date)])
 
     return h_tokens, b_tokens

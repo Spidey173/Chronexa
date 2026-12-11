@@ -14,10 +14,11 @@ logger = logging.getLogger(__name__)
 
 
 def require_demo_or_401(current_user: Optional[User], route_label: str) -> Optional[User]:
-    """Allow unauthenticated access ONLY when DEMO_MODE=true, logging a warning."""
+    """Allow unauthenticated access ONLY when DEMO_MODE=true in non-production, logging a warning."""
     if current_user is not None:
         return current_user
-    if getattr(settings, "DEMO_MODE", False):
+    is_prod = (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() == "production"
+    if getattr(settings, "DEMO_MODE", False) and not is_prod:
         logger.warning("DEMO_MODE=true: allowing unauthenticated access to %s", route_label)
         return None
     raise HTTPException(

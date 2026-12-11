@@ -8,6 +8,7 @@ Features:
 - Batch embedding and pre-warming
 """
 
+from collections import OrderedDict
 import hashlib
 import logging
 import re
@@ -69,6 +70,8 @@ class DenseRetriever:
 
         self._lock = threading.RLock()
         self.embedding_cache: Dict[str, np.ndarray] = {}
+        self._query_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._max_query_cache = 512
         self._matrix_hashes: List[str] = []
         self._matrix: Optional[np.ndarray] = None
         self._hash_to_idx: Dict[str, int] = {}
@@ -165,6 +168,32 @@ class DenseRetriever:
                 or self.vector_store.count() > 0
             )
 
+    def _embed_query(self, query: str) -> Optional[np.ndarray]:
+        """Embed a search query using a bounded in-memory LRU cache without polluting the document store."""
+        h = self._text_hash(query)
+        with self._lock:
+            cached = self._query_cache.get(h)
+            if cached is not None:
+                self._query_cache.move_to_end(h)
+                return cached
+            doc_cached = self.embedding_cache.get(h)
+            if doc_cached is None:
+                doc_cached = self.vector_store.get(h)
+            if doc_cached is not None:
+                self._query_cache[h] = doc_cached
+                while len(self._query_cache) > self._max_query_cache:
+                    self._query_cache.popitem(last=False)
+                return doc_cached
+            if self.model is None:
+                return None
+            emb = list(self.model.embed([query]))[0]
+            norm = np.linalg.norm(emb)
+            normed = np.asarray(emb / norm if norm > 0 else emb, dtype=np.float32)
+            self._query_cache[h] = normed
+            while len(self._query_cache) > self._max_query_cache:
+                self._query_cache.popitem(last=False)
+            return normed
+
     def _get_embedding(self, text: str, tenant_id: str = "default") -> Optional[np.ndarray]:
         h = self._text_hash(text, tenant_id=tenant_id)
         with self._lock:
@@ -215,16 +244,10 @@ class DenseRetriever:
 
             logger.info("Embedding %d new texts with %s", len(unique_texts), self.model_name)
             embeddings = list(self.model.embed(unique_texts, batch_size=64))
-            new_vecs = []
             for h, emb in zip(unique_hashes, embeddings):
                 norm = np.linalg.norm(emb)
                 normed = emb / norm if norm > 0 else emb
                 self.embedding_cache[h] = normed
-                new_vecs.append(normed)
-
-            if new_vecs:
-                self.vector_store.add(unique_hashes, np.array(new_vecs, dtype=np.float32))
-                self.vector_store.save()
 
             self._save_disk_cache()
             logger.info("Cached %d embeddings in FAISS vector store", len(unique_texts))
@@ -236,7 +259,7 @@ class DenseRetriever:
 
         with self._lock:
             self.warm_cache(units)
-            q_emb = self._get_embedding(query)
+            q_emb = self._embed_query(query)
 
             if q_emb is None or not np.any(q_emb):
                 return []

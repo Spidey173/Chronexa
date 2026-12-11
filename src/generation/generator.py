@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
-from src.domain.records import Unit
+from src.domain.records import Unit, get_workspace_tz
 from src.generation.prompt import SYSTEM_PROMPT, USER_TEMPLATE
 from src.core.llm_client import LLMClient
 
@@ -157,11 +157,16 @@ class AnswerGenerator:
             if total_len + len(safe_text) > 14000 and idx > 4:
                 continue
             src_type = getattr(u, "source_type", "unknown")
-            date_str = (
-                u.time.strftime("%Y-%m-%d %H:%M")
-                if hasattr(u, "time") and u.time and hasattr(u.time, "strftime")
-                else ""
-            )
+            ws_tz = get_workspace_tz()
+            if hasattr(u, "time") and u.time and hasattr(u.time, "strftime"):
+                local_dt = (
+                    u.time.astimezone(ws_tz)
+                    if u.time.tzinfo is not None
+                    else u.time.replace(tzinfo=ws_tz)
+                )
+                date_str = local_dt.strftime("%Y-%m-%d %H:%M")
+            else:
+                date_str = ""
             context_blocks.append(
                 f'<record id="{u.id}" source="{src_type}" date="{date_str}">\n{safe_text}\n</record>'
             )

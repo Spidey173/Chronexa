@@ -85,17 +85,25 @@ class ActionParser:
     def model(self, value: str) -> None:
         self._llm.model = value
 
-    def _fallback_parse(self, command: str, as_of_dt: datetime) -> List[Dict[str, Any]]:
+    def _fallback_parse(
+        self, command: str, as_of_dt: datetime, tenant_id: str = "default"
+    ) -> List[Dict[str, Any]]:
         """Generalized deterministic rule & entity based parser for workplace action intents.
 
         Provides robust offline intent extraction across messages, emails, calendar events,
         reminders, app operations, ambiguity detection, and safe destructive confirmations.
+        Strictly isolates default-tenant EntityResolver lookups to ``tenant_id == 'default'``.
         """
         c_lower = command.lower().strip()
-        tz_str = as_of_dt.strftime("%z")
-        if not tz_str:
-            tz_str = as_of_dt.replace(tzinfo=get_workspace_tz()).strftime("%z")
+        ws_tz = get_workspace_tz()
+        local_as_of = (
+            as_of_dt.astimezone(ws_tz)
+            if as_of_dt.tzinfo is not None
+            else as_of_dt.replace(tzinfo=ws_tz)
+        )
+        tz_str = local_as_of.strftime("%z")
         tz_formatted = f"{tz_str[:3]}:{tz_str[3:]}" if tz_str else "+00:00"
+        allow_default_entities = tenant_id == "default"
 
         # 1. Destructive actions -> confirm
         if re.search(r"\b(delete|drop|purge|wipe|destroy|clear all|remove all)\b", c_lower):
@@ -109,7 +117,11 @@ class ActionParser:
                 target = m_del.group(1).strip()
                 from_who = m_del.group(2).strip() if m_del.group(2) else ""
                 if from_who:
-                    cands = self.entities.get_candidate_contacts(from_who)
+                    cands = (
+                        self.entities.get_candidate_contacts(from_who)
+                        if allow_default_entities
+                        else []
+                    )
                     full_name = cands[0][0].title() if cands else from_who.title()
                     summary = f"Delete all {target} from {full_name}"
                 else:
@@ -119,7 +131,7 @@ class ActionParser:
         # 2. Ambiguity resolution ("Message Sarah about the pricing proposal")
         # Check if first name is ambiguous and command does not specify channel/protocol
         m_msg = re.search(r"\b(?:message|tell|contact|ping)\s+([a-zA-Z]+)\b", command, re.I)
-        if m_msg:
+        if m_msg and allow_default_entities:
             first_name = m_msg.group(1).lower()
             if self.entities.is_ambiguous_name(first_name, context=command):
                 cands_slack = self.entities.get_candidate_slack_users(first_name)
@@ -143,17 +155,29 @@ class ActionParser:
             actions = []
             for part in compound_split:
                 part_res = self._fallback_parse_single(
-                    part.strip(), as_of_dt, tz_formatted, context=command
+                    part.strip(),
+                    local_as_of,
+                    tz_formatted,
+                    context=command,
+                    tenant_id=tenant_id,
                 )
                 actions.extend(part_res)
             if actions:
                 return actions
 
-        return self._fallback_parse_single(command, as_of_dt, tz_formatted, context=command)
+        return self._fallback_parse_single(
+            command, local_as_of, tz_formatted, context=command, tenant_id=tenant_id
+        )
 
     def _fallback_parse_single(
-        self, cmd: str, as_of_dt: datetime, tz_formatted: str, context: str = ""
+        self,
+        cmd: str,
+        as_of_dt: datetime,
+        tz_formatted: str,
+        context: str = "",
+        tenant_id: str = "default",
     ) -> List[Dict[str, Any]]:
+        allow_default_entities = tenant_id == "default"
         c_low = cmd.lower().strip()
 
         # Questions / memory lookup -> memory.ask
@@ -180,7 +204,7 @@ class ActionParser:
         if m_move:
             ev_query = m_move.group(1).strip()
             target_time = m_move.group(2).strip().lower()
-            ev = self.entities.find_event(ev_query)
+            ev = self.entities.find_event(ev_query) if allow_default_entities else None
             if ev:
                 ev_id = ev.get("id")
                 is_pm = "pm" in target_time
@@ -233,7 +257,12 @@ class ActionParser:
                 f"{start_dt.strftime('%Y-%m-%d')}T{start_dt.strftime('%H:%M:%S')}{tz_formatted}"
             )
             en_iso = f"{end_dt.strftime('%Y-%m-%d')}T{end_dt.strftime('%H:%M:%S')}{tz_formatted}"
-            attendee_email = self.entities.resolve_email(who, context=context or cmd)
+            if "@" in who:
+                attendee_email = who.strip()
+            elif allow_default_entities:
+                attendee_email = self.entities.resolve_email(who, context=context or cmd)
+            else:
+                attendee_email = None
             attendees_list = [attendee_email] if attendee_email else []
 
             title = (
@@ -258,13 +287,19 @@ class ActionParser:
         if m_rem_ev:
             ev_name = m_rem_ev.group(1).strip()
             task_text = m_rem_ev.group(2).strip()
-            ev = self.entities.find_event(ev_name)
+            ev = self.entities.find_event(ev_name) if allow_default_entities else None
             if ev and "start" in ev and "dateTime" in ev["start"]:
-                ev_start = parse_iso_datetime(ev["start"]["dateTime"])
+                ev_start = parse_iso_datetime(ev["start"]["dateTime"]).astimezone(
+                    get_workspace_tz()
+                )
                 rem_dt = ev_start - timedelta(hours=1)
                 due_iso = f"{rem_dt.strftime('%Y-%m-%dT%H:%M:%S')}{tz_formatted}"
-            else:
+            elif allow_default_entities:
                 due_iso = f"{as_of_dt.year}-09-23T08:00:00{tz_formatted}"
+            else:
+                raise ActionValidationError(
+                    f"Calendar event '{ev_name}' not found in tenant workspace"
+                )
             return [{"type": "reminder.create", "args": {"due": due_iso, "text": task_text}}]
 
         # Reminders with date & time: "Remind me to follow up with Acme on the 25th at 9am" / "Remind me tomorrow at 9am to check metrics"
@@ -331,9 +366,10 @@ class ActionParser:
         if m_chan:
             target_chan = m_chan.group(1).strip()
             msg_text = m_chan.group(2).strip()
-            chan_id = self.entities.resolve_slack_channel(target_chan) or (
-                f"#{target_chan.lstrip('#')}"
+            resolved_chan = (
+                self.entities.resolve_slack_channel(target_chan) if allow_default_entities else None
             )
+            chan_id = resolved_chan or f"#{target_chan.lstrip('#')}"
             if "we're" in cmd.lower() and not msg_text.lower().startswith("we're"):
                 msg_text = f"We're {msg_text}"
             return [
@@ -358,7 +394,11 @@ class ActionParser:
         if m_slack_user:
             who = m_slack_user.group(1).strip()
             msg_body = m_slack_user.group(2).strip() if m_slack_user.group(2) else ""
-            user_id = self.entities.resolve_slack_user(who, context=context or cmd)
+            user_id = (
+                self.entities.resolve_slack_user(who, context=context or cmd)
+                if allow_default_entities
+                else None
+            )
             if user_id:
                 if "thank" in c_low and not msg_body:
                     msg_body = f"Thanks for catching that NRR calculation, {who.title()}!"
@@ -368,18 +408,23 @@ class ActionParser:
 
         # Email: "Email Sarah Patel and ask if she's had a chance to look at the proposal", "Email John the corrected NRR"
         m_email = re.search(
-            r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.-]+?)\s+(?:and\s+ask\s+if\s+|saying\s+|that\s+|about\s+|the\s+)(.*)",
+            r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.@+-]+?)\s+(?:and\s+ask\s+if\s+|saying\s+|that\s+|about\s+|the\s+)(.*)",
             cmd,
             re.I,
         )
         if not m_email:
             m_email = re.search(
-                r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.-]+?)(?:\s+(.*))?$", cmd, re.I
+                r"(?:email|send\s+(?:an?\s+)?email\s+to)\s+([\w\s.@+-]+?)(?:\s+(.*))?$", cmd, re.I
             )
         if m_email:
             who = m_email.group(1).strip()
             content = m_email.group(2).strip() if m_email.group(2) else "Follow-up"
-            email_addr = self.entities.resolve_email(who, context=context or cmd)
+            if "@" in who:
+                email_addr = who
+            elif allow_default_entities:
+                email_addr = self.entities.resolve_email(who, context=context or cmd)
+            else:
+                email_addr = None
             if email_addr:
                 subject = "Follow-up"
                 body = f"Hi {who.split()[0].title()},\n\n{content}\n\nThanks,\nAlex"
@@ -420,7 +465,7 @@ class ActionParser:
 
         # If no active provider, use deterministic offline parser
         if self.provider == "none":
-            actions = self._fallback_parse(command, as_of_dt)
+            actions = self._fallback_parse(command, as_of_dt, tenant_id=tenant_id)
             return validate_actions_list(actions)
 
         visible_units = get_tenant_visible_units(as_of_dt, db=db, tenant_id=tenant_id)
@@ -470,7 +515,7 @@ class ActionParser:
             logger.warning("LLM action parse failed (%s); falling back to deterministic parser.", e)
             # Fall back to deterministic rule-based parser
             try:
-                actions = self._fallback_parse(command, as_of_dt)
+                actions = self._fallback_parse(command, as_of_dt, tenant_id=tenant_id)
                 return validate_actions_list(actions)
             except Exception as fb_err:
                 # Never return empty success silently on error

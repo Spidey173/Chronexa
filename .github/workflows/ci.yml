@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
 
 jobs:
   lint:
@@ -129,7 +129,9 @@ jobs:
             tests/test_durable_action_worker.py \
             tests/test_auth_and_security_hardening.py \
             tests/test_multi_tenant_and_ingestion.py \
-            tests/test_api_auth_and_flow.py
+            tests/test_api_auth_and_flow.py \
+            tests/test_audit_remediation.py \
+            tests/test_audit_remediation_p2.py
 
   build-image:
     name: Build & Verify Container Image

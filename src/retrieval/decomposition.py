@@ -9,8 +9,10 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import tempfile
+import threading
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 
@@ -44,6 +46,8 @@ def _get_cache_dir() -> Path:
 CACHE_DIR = _get_cache_dir()
 QUERY_CACHE_FILE = CACHE_DIR / "query_decomposition.json"
 TWOHOP_CACHE_FILE = CACHE_DIR / "two_hop_decomposition.json"
+_CACHE_LOCK = threading.Lock()
+_MAX_CACHE_ENTRIES = 2000
 
 
 def _ensure_cache_dir():
@@ -53,11 +57,12 @@ def _ensure_cache_dir():
         logger.debug("Could not ensure decomposition cache directory %s: %s", CACHE_DIR, exc)
 
 
-def _load_cache(cache_file: Path) -> Dict[str, Any]:
+def _load_cache_unlocked(cache_file: Path) -> Dict[str, Any]:
     if cache_file.exists():
         try:
             with open(cache_file, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
         except Exception:
             logger.warning(
                 "Failed to read decomposition cache %s; ignoring cache.", cache_file, exc_info=True
@@ -66,13 +71,52 @@ def _load_cache(cache_file: Path) -> Dict[str, Any]:
     return {}
 
 
-def _save_cache(cache_file: Path, cache: Dict[str, Any]):
+def _load_cache(cache_file: Path) -> Dict[str, Any]:
+    with _CACHE_LOCK:
+        return _load_cache_unlocked(cache_file)
+
+
+def _save_cache_unlocked(cache_file: Path, cache: Dict[str, Any]) -> None:
     _ensure_cache_dir()
+    if len(cache) > _MAX_CACHE_ENTRIES:
+        excess = len(cache) - _MAX_CACHE_ENTRIES
+        for old_key in list(cache.keys())[:excess]:
+            cache.pop(old_key, None)
+    tmp_path: Optional[Path] = None
     try:
-        with open(cache_file, "w", encoding="utf-8") as f:
-            json.dump(cache, f, indent=2)
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(cache_file.parent),
+            prefix=f".{cache_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            json.dump(cache, tmp, indent=2)
+            tmp.flush()
+        os.replace(str(tmp_path), str(cache_file))
     except Exception as e:
         logger.warning("Failed to write decomposition cache %s: %s", cache_file, e)
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _save_cache(cache_file: Path, cache: Dict[str, Any]) -> None:
+    with _CACHE_LOCK:
+        _save_cache_unlocked(cache_file, cache)
+
+
+def _update_cache_entry(cache_file: Path, key: str, value: Any) -> None:
+    """Atomically merge a single entry into the on-disk JSON cache under _CACHE_LOCK."""
+    with _CACHE_LOCK:
+        current = _load_cache_unlocked(cache_file)
+        current[key] = value
+        _save_cache_unlocked(cache_file, current)
 
 
 def _call_repo_llm(prompt: str, system: str = "") -> Optional[str]:
@@ -237,9 +281,8 @@ def decompose_query(
     if not result:
         result = _fallback_decompose(query, as_of)
 
-    # Save to disk cache
-    cache[cache_key] = result
-    _save_cache(QUERY_CACHE_FILE, cache)
+    # Atomically persist to bounded disk cache
+    _update_cache_entry(QUERY_CACHE_FILE, cache_key, result)
     return result
 
 
@@ -376,6 +419,5 @@ def propose_hop2_query(
     if not result:
         result = _fallback_two_hop(query, as_of, hop1_hits)
 
-    cache[cache_key] = result
-    _save_cache(TWOHOP_CACHE_FILE, cache)
+    _update_cache_entry(TWOHOP_CACHE_FILE, cache_key, result)
     return result

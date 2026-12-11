@@ -186,23 +186,46 @@ def test_extract_client_ip_malformed_xff_falls_back_to_peer():
     assert extract_client_ip(req, trusted_proxies=trusted) == "10.0.0.1"
 
 
-def test_distinct_clients_behind_trusted_proxy_have_isolated_rate_limits(client, monkeypatch):
-    from src.api.app import rate_limiter, reset_rate_limits
+def test_distinct_clients_behind_trusted_proxy_have_isolated_rate_limits(monkeypatch):
+    import httpx
+    from src.api.app import app, rate_limiter, reset_rate_limits
 
     reset_rate_limits()
-    monkeypatch.setattr("src.api.rate_limit.settings.TRUSTED_PROXIES", "127.0.0.1,testclient")
-    # Starlette TestClient uses peer host "testclient"; simulate trusted proxy via patch
-    with (
-        patch.object(rate_limiter, "max_requests", 2),
-        patch(
-            "src.api.app.extract_client_ip",
-            side_effect=lambda req: req.headers.get("x-forwarded-for", "127.0.0.1"),
-        ),
-    ):
-        assert client.get("/health", headers={"X-Forwarded-For": "198.51.100.1"}).status_code == 200
-        assert client.get("/health", headers={"X-Forwarded-For": "198.51.100.1"}).status_code == 200
-        # Client A is now rate limited
-        assert client.get("/health", headers={"X-Forwarded-For": "198.51.100.1"}).status_code == 429
-        # Client B behind the same proxy still succeeds
-        assert client.get("/health", headers={"X-Forwarded-For": "198.51.100.2"}).status_code == 200
+    monkeypatch.setattr("src.api.rate_limit.settings.TRUSTED_PROXIES", "10.0.0.0/8")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app, client=("10.0.0.5", 54321))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            with patch.object(rate_limiter, "max_requests", 2):
+                r1 = await ac.get("/health", headers={"X-Forwarded-For": "198.51.100.1"})
+                r2 = await ac.get("/health", headers={"X-Forwarded-For": "198.51.100.1"})
+                r3 = await ac.get("/health", headers={"X-Forwarded-For": "198.51.100.1"})
+                r_b = await ac.get("/health", headers={"X-Forwarded-For": "198.51.100.2"})
+                return r1.status_code, r2.status_code, r3.status_code, r_b.status_code
+
+    s1, s2, s3, s_b = asyncio.run(_run())
+    assert (s1, s2, s3, s_b) == (200, 200, 429, 200)
     reset_rate_limits()
+
+
+def test_postgresql_rate_limiter_advisory_lock_concurrent_enforcement():
+    import os
+    import time
+    import uuid
+
+    db_url = os.environ.get("DATABASE_URL", "")
+    if not db_url.startswith("postgresql"):
+        pytest.skip("Requires live PostgreSQL DATABASE_URL")
+
+    limiter = SlidingWindowRateLimiter(max_requests=5, window_sec=60.0)
+    unique_ip = f"198.51.100.{int(uuid.uuid4().hex[:2], 16) % 250 + 1}"
+    now = time.time()
+
+    def _hit(_idx: int):
+        return limiter._check_db_sync(unique_ip, now)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(_hit, range(12)))
+
+    assert results.count(False) == 5
+    assert results.count(True) == 7

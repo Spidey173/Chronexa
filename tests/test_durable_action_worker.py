@@ -25,6 +25,10 @@ from src.db.session import Base
 
 
 def _make_isolated_session_factory(tmp_path):
+    db_url = os.environ.get("DATABASE_URL", "")
+    if db_url.startswith("postgresql"):
+        eng = create_engine(db_url, pool_pre_ping=True)
+        return sessionmaker(autocommit=False, autoflush=False, bind=eng), eng
     db_path = tmp_path / f"worker_{uuid.uuid4().hex[:8]}.db"
     eng = create_engine(
         f"sqlite:///{db_path}",

@@ -120,6 +120,9 @@ def get_tenant_visible_units(
 
         rows = db.query(MemoryUnit).filter(MemoryUnit.tenant_id == tenant_id).all()
         for row in rows:
+            # Record DB override ID before soft-delete filtering so deleted default-tenant overrides
+            # mask the underlying filesystem seed unit rather than letting it reappear.
+            seen_ids.add(row.unit_id)
             ev_time = parse_iso_datetime(row.event_time)
             if ev_time > as_of_dt:
                 continue
@@ -128,7 +131,6 @@ def get_tenant_visible_units(
                 if del_time <= as_of_dt:
                     continue
             meta = row.metadata_json or {}
-            seen_ids.add(row.unit_id)
             out.append(
                 Unit(
                     id=row.unit_id,

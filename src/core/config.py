@@ -150,10 +150,15 @@ _INSECURE_SECRET_MARKERS = (
 
 
 def validate_production_security(cfg: Optional[Settings] = None) -> None:
-    """Fail fast on startup if production configuration uses insecure secrets."""
+    """Fail fast on startup if production configuration uses insecure secrets or demo mode."""
     active = cfg or settings
     if (active.ENVIRONMENT or "").strip().lower() != "production":
         return
+
+    if active.DEMO_MODE:
+        raise RuntimeError(
+            "Production startup blocked: DEMO_MODE must be false when ENVIRONMENT=production."
+        )
 
     secret = (active.JWT_SECRET_KEY or "").strip()
     if not secret:

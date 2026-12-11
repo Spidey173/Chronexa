@@ -243,7 +243,8 @@ def approve_action(
     db.add(audit)
     db.commit()
 
-    background_tasks.add_task(execute_proposal_background, proposal_id, current_user.id)
+    if settings.ACTION_WORKER_ENABLED:
+        background_tasks.add_task(execute_proposal_background, proposal_id, current_user.id)
 
     return ActionApproveResponse(
         id=proposal_id,
