@@ -13,7 +13,7 @@ import pytest
 from src.actions.parser import ActionParser, ActionValidationError
 from src.api.routes.common import require_demo_or_401
 from src.core.config import DATA_DIR, Settings, validate_production_security
-from src.db.models import ActionExecution, MemoryUnit, utcnow
+from src.db.models import ActionExecution, ActionProposal, AuditLog, MemoryUnit, User, utcnow
 from src.db.session import SessionLocal
 from src.domain.records import Unit, load as load_seed_units
 from src.ingestion.loader import get_tenant_visible_units
@@ -127,7 +127,7 @@ def test_production_blocks_demo_mode_on_startup_and_routes(monkeypatch):
 
 
 def test_approve_action_respects_action_worker_disabled(client, monkeypatch):
-    _, _, headers = _create_tenant_user("tenant-worker-disabled", role="operator")
+    uid, _, headers = _create_tenant_user("tenant-worker-disabled", role="operator")
     monkeypatch.setattr("src.api.routes.actions.settings.ACTION_WORKER_ENABLED", False)
 
     propose = client.post(
@@ -148,6 +148,11 @@ def test_approve_action_respects_action_worker_disabled(client, monkeypatch):
         assert job.status == "pending"
         assert job.attempts == 0
     finally:
+        db.query(ActionExecution).filter(ActionExecution.proposal_id == proposal_id).delete()
+        db.query(AuditLog).filter(AuditLog.resource_id == proposal_id).delete()
+        db.query(ActionProposal).filter(ActionProposal.id == proposal_id).delete()
+        db.query(User).filter(User.id == uid).delete()
+        db.commit()
         db.close()
 
 
@@ -197,6 +202,26 @@ def test_fallback_parser_and_bm25_normalize_utc_timestamps_to_workspace_tz(monke
     )
     assert actions[0]["type"] == "reminder.create"
     assert actions[0]["args"]["due"] == "2026-09-18T20:00:00-07:00"
+
+    # Across DST fallback (2026-11-01 in America/Los_Angeles): PDT (-07:00) as_of -> PST (-08:00) event
+    parser.entities.events.append(
+        {
+            "id": "cal-dst-test",
+            "summary": "Winter Planning Review",
+            "start": {"dateTime": "2026-11-02T10:00:00-08:00"},
+            "end": {"dateTime": "2026-11-02T11:00:00-08:00"},
+        }
+    )
+    try:
+        dst_actions = parser.parse(
+            "Remind me an hour before the Winter Planning Review to check slides",
+            as_of="2026-10-31T18:00:00-07:00",
+            tenant_id="default",
+        )
+        assert dst_actions[0]["type"] == "reminder.create"
+        assert dst_actions[0]["args"]["due"] == "2026-11-02T09:00:00-08:00"
+    finally:
+        parser.entities.events.pop()
 
 
 def test_default_tenant_soft_deleted_override_masks_seed_unit():

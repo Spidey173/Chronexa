@@ -9,6 +9,7 @@ import uuid
 
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import sessionmaker
+import pytest
 
 from src.actions.worker import (
     ActionWorkerLoop,
@@ -36,6 +37,33 @@ def _make_isolated_session_factory(tmp_path):
     )
     Base.metadata.create_all(bind=eng)
     return sessionmaker(autocommit=False, autoflush=False, bind=eng), eng
+
+
+@pytest.fixture(autouse=True)
+def _clean_postgres_worker_state():
+    """Ensure tests sharing a PostgreSQL database start and end with a clean outbox table."""
+    db_url = os.environ.get("DATABASE_URL", "")
+    if not db_url.startswith("postgresql"):
+        yield
+        return
+
+    eng = create_engine(db_url, pool_pre_ping=True)
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+
+    def _clear():
+        db = factory()
+        try:
+            db.query(ActionExecution).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+
+    _clear()
+    try:
+        yield
+    finally:
+        _clear()
+        eng.dispose()
 
 
 def _seed_approved_proposal(db, status: str = "approved") -> tuple[str, str]:
