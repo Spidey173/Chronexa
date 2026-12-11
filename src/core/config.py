@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     CHRONEXA_OFFLINE: bool = False
     INTEGRATION_MODE: str = "mock"  # "mock" or "live"
 
+    # Durable Action Execution Worker
+    ACTION_EXECUTION_MAX_ATTEMPTS: int = 3
+    ACTION_EXECUTION_BASE_BACKOFF_SEC: float = 2.0
+    ACTION_EXECUTION_MAX_BACKOFF_SEC: float = 60.0
+    ACTION_EXECUTION_LOCK_TIMEOUT_SEC: float = 300.0
+    ACTION_WORKER_ENABLED: bool = True
+    ACTION_WORKER_POLL_INTERVAL_SEC: float = 5.0
+
     # LLM Providers & Keys
     GROQ_API_KEY: Optional[str] = None
     GROQ_MODEL: str = "qwen/qwen3.8-27b"

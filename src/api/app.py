@@ -1,14 +1,17 @@
 """FastAPI Application factory and lifespan configuration."""
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Optional
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src.actions.worker import ActionWorkerLoop
 from src.core.config import settings, ROOT_DIR, validate_production_security
 from src.api.rate_limit import SlidingWindowRateLimiter, extract_client_ip
 from src.api.routes import router
@@ -54,7 +57,17 @@ async def lifespan(app: FastAPI):
 
     # Pre-warm AI engines
     EngineState.get_instance(pre_warm=False)
-    yield
+
+    # Start durable background action worker unless disabled or on serverless
+    action_worker: Optional[ActionWorkerLoop] = None
+    if settings.ACTION_WORKER_ENABLED and not os.environ.get("VERCEL"):
+        action_worker = ActionWorkerLoop()
+        action_worker.start()
+    try:
+        yield
+    finally:
+        if action_worker is not None:
+            action_worker.stop()
 
 
 app = FastAPI(
