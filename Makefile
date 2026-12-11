@@ -1,9 +1,9 @@
 ifeq ($(OS),Windows_NT)
 PYTHON ?= .venv/Scripts/python.exe
-PYTHONPATH := eval_harness;.
+PYTHONPATH := .
 else
 PYTHON ?= .venv/bin/python
-PYTHONPATH := eval_harness:.
+PYTHONPATH := .
 endif
 
 .PHONY: run migrate test lint format eval clean
@@ -18,12 +18,12 @@ test:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m pytest tests/ -v
 
 lint:
-	$(PYTHON) -m ruff check src tests eval eval_harness api
-	$(PYTHON) -m ruff format --check src tests eval eval_harness api
+	$(PYTHON) -m ruff check src tests eval eval_harness
+	$(PYTHON) -m ruff format --check src tests eval eval_harness
 	$(PYTHON) -m mypy src
 
 format:
-	$(PYTHON) -m ruff format src tests eval eval_harness api
+	$(PYTHON) -m ruff format src tests eval eval_harness
 
 eval:
 	$(PYTHON) scripts/dev.py eval

@@ -67,7 +67,7 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Invalid authentication token: {str(e)}",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from e
 
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:

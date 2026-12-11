@@ -37,7 +37,7 @@ def search_query(
     try:
         parse_iso_datetime(req.as_of)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid as_of timestamp: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Invalid as_of timestamp: {str(e)}") from e
 
     if req.mode not in ("hybrid", "bm25"):
         raise HTTPException(

@@ -7,16 +7,17 @@ Provides soft metadata boosting and records-on-date lookups. Never applies hard 
 import logging
 import re
 from datetime import datetime
-
-logger = logging.getLogger(__name__)
 from typing import Any, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
+
+from src.domain.records import LOCAL_TZ as LOCAL_TZ, Unit, get_workspace_tz
 
 try:
     import dateparser
 except ImportError:
     dateparser = None
-from src.domain.records import LOCAL_TZ as LOCAL_TZ, Unit, get_workspace_tz
+
+logger = logging.getLogger(__name__)
 
 
 def parse_iso_datetime(val: Any, tz: Optional[ZoneInfo] = None) -> datetime:

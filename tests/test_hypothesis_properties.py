@@ -6,7 +6,18 @@ import re
 from typing import List
 import pytest
 from hypothesis import given, strategies as st, settings, HealthCheck
+from hypothesis.stateful import RuleBasedStateMachine, rule, invariant
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
+from src.actions.state_machine import (
+    ALLOWED_TRANSITIONS,
+    InvalidStateTransitionError,
+    validate_transition,
+    atomic_transition,
+)
+from src.db.models import Base, ActionProposal
 from src.retrieval.temporal import parse_iso_datetime, resolve_dates_with_dateparser
 from src.ingestion.loader import get_visible_units
 from src.core.config import DATA_DIR
@@ -105,18 +116,6 @@ def test_hypothesis_dateparser_edge_cases(noisy_text: str):
 # ===========================================================================
 # 2. Action State Machine (Hypothesis - Production Code)
 # ===========================================================================
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-from hypothesis.stateful import RuleBasedStateMachine, rule, invariant
-
-from src.actions.state_machine import (
-    ALLOWED_TRANSITIONS,
-    InvalidStateTransitionError,
-    validate_transition,
-    atomic_transition,
-)
-from src.db.models import Base, ActionProposal
 
 ALL_STATUSES = tuple(sorted(ALLOWED_TRANSITIONS.keys()))
 TERMINAL_STATUSES = tuple(s for s, targets in ALLOWED_TRANSITIONS.items() if not targets)

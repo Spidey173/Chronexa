@@ -11,6 +11,8 @@ import logging
 import time
 from typing import List, Tuple, Optional, Dict, Any
 
+from src.domain.records import Unit
+
 logger = logging.getLogger(__name__)
 
 TextCrossEncoder: Any
@@ -22,8 +24,6 @@ try:
 except ImportError:
     TextCrossEncoder = None
     HAS_FASTEMBED_RERANK = False
-
-from src.domain.records import Unit
 
 
 class CrossEncoderReranker:

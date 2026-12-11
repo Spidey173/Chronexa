@@ -10,18 +10,19 @@ import json
 import logging
 import re
 import tempfile
-
-logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
+
+from src.domain.records import Unit
+from src.core.config import is_offline_mode
+from src.retrieval.temporal import DATE_INDICATORS
 
 try:
     import dateparser
 except ImportError:
     dateparser = None
-from src.domain.records import Unit
-from src.core.config import is_offline_mode
-from src.retrieval.temporal import DATE_INDICATORS
+
+logger = logging.getLogger(__name__)
 
 
 def _get_cache_dir() -> Path:

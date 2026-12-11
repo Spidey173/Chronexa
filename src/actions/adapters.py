@@ -342,9 +342,9 @@ class LiveAdapter(IntegrationAdapter):
             with httpx.Client(timeout=self.DEFAULT_TIMEOUT) as client:
                 resp = client.request(method, url, json=payload, headers=headers)
         except httpx.TimeoutException as e:
-            raise IntegrationAPIError(f"{service_name} API timed out: {str(e)}")
+            raise IntegrationAPIError(f"{service_name} API timed out: {str(e)}") from e
         except httpx.RequestError as e:
-            raise IntegrationAPIError(f"{service_name} API network error: {str(e)}")
+            raise IntegrationAPIError(f"{service_name} API network error: {str(e)}") from e
 
         if not resp.is_success:
             self._handle_http_error(resp, service_name)

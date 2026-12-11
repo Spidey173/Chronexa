@@ -72,7 +72,7 @@ def _validate_iso_datetime(value: Any, field_name: str) -> datetime:
     except Exception as e:
         raise ActionValidationError(
             f"Field '{field_name}' contains invalid datetime '{value}': {e}"
-        )
+        ) from e
 
 
 def _validate_email(email: Any, field_name: str) -> None:

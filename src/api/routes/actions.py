@@ -72,14 +72,16 @@ def _propose_action_impl(
     try:
         parse_iso_datetime(req.as_of)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid as_of timestamp: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Invalid as_of timestamp: {str(e)}") from e
 
     try:
         actions = engine.action_parser.parse(command=req.command, as_of=req.as_of)
     except ActionValidationError as e:
-        raise HTTPException(status_code=400, detail=f"Action validation error: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Action validation error: {str(e)}") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error parsing action command: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail=f"Error parsing action command: {str(e)}"
+        ) from e
 
     # Cap demo sandbox database writes (max 100 proposals, max 200 audit logs) to prevent storage bloat.
     # Production enterprise deployments with persistent PostgreSQL retain a complete, append-only immutable audit trail.
@@ -268,16 +270,16 @@ def reject_action(
 
     try:
         validate_transition(proposal.status, "rejected")
-    except InvalidStateTransitionError:
+    except InvalidStateTransitionError as e:
         if proposal.status == "executed":
             raise HTTPException(
                 status_code=400, detail="Cannot reject an already executed proposal"
-            )
+            ) from e
         if proposal.status == "rejected":
-            raise HTTPException(status_code=400, detail="Proposal is already rejected")
+            raise HTTPException(status_code=400, detail="Proposal is already rejected") from e
         raise HTTPException(
             status_code=400, detail=f"Cannot reject proposal in state '{proposal.status}'"
-        )
+        ) from e
 
     won = atomic_transition(db, proposal_id, "proposed", "rejected")
     if not won:

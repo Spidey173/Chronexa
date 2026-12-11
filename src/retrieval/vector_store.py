@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import logging
 from abc import ABC, abstractmethod
-
-logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
+
 import numpy as np
+
+from src.core.config import ROOT_DIR
+
+logger = logging.getLogger(__name__)
 
 faiss: Any
 try:
@@ -20,8 +23,6 @@ try:
 except ImportError:
     faiss = None
     HAS_FAISS = False
-
-from src.core.config import ROOT_DIR
 
 DEFAULT_VECTOR_DIR = ROOT_DIR / "data" / "embeddings"
 if not DEFAULT_VECTOR_DIR.exists():

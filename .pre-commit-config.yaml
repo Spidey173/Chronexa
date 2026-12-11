@@ -20,7 +20,7 @@ repos:
     rev: v1.11.2
     hooks:
       - id: mypy
-        files: ^src/(core|api)/
+        files: ^src/
         additional_dependencies:
           - pydantic>=2.7.0
           - pydantic-settings>=2.2.0

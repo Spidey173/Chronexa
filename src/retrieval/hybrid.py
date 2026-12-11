@@ -17,10 +17,11 @@ import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
-logger = logging.getLogger(__name__)
 from src.domain.records import Unit
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.dense import DenseRetriever
+
+logger = logging.getLogger(__name__)
 
 
 class HybridRetriever:

@@ -33,7 +33,7 @@ def test_hybrid_search_temporal_boundary_zero_leakage(retriever):
 
     assert len(hits) > 0
     # Verify that no hit has time > as_of
-    for u, score in hits:
+    for u, _score in hits:
         assert u.time <= as_of_dt, f"Hit {u.id} leaked future record with time {u.time}"
 
 

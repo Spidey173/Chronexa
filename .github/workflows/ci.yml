@@ -24,8 +24,8 @@ jobs:
 
       - name: Run ruff lint and format checks
         run: |
-          ruff check src tests eval eval_harness api
-          ruff format --check src tests eval eval_harness api
+          ruff check src tests eval eval_harness
+          ruff format --check src tests eval eval_harness
 
       - name: Run mypy type check across all src modules
         run: |
@@ -76,9 +76,64 @@ jobs:
           python eval_harness/score_retrieval.py --gold evals/memory_train.jsonl --answers outputs/memory_train_answers.jsonl
           python eval_harness/score_memory.py --gold evals/memory_train.jsonl --answers outputs/memory_train_answers.jsonl --judge none
 
+  postgres-integration:
+    name: PostgreSQL Migrations & Concurrency Suite
+    needs: [lint]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: chronexa_ci
+          POSTGRES_PASSWORD: chronexa_ci_password
+          POSTGRES_DB: chronexa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U chronexa_ci -d chronexa_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      PYTHONPATH: "."
+      CHRONEXA_OFFLINE: "1"
+      DATABASE_URL: "postgresql+psycopg2://chronexa_ci:chronexa_ci_password@localhost:5432/chronexa_test"
+      AUTO_CREATE_TABLES: "false"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Verify Alembic upgrade, downgrade, and re-upgrade on PostgreSQL
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+
+      - name: Run PostgreSQL persistence, concurrency, auth, and multi-tenant tests
+        run: |
+          pytest -v \
+            tests/test_db_and_rate_limit.py \
+            tests/test_durable_action_worker.py \
+            tests/test_auth_and_security_hardening.py \
+            tests/test_multi_tenant_and_ingestion.py \
+            tests/test_api_auth_and_flow.py
+
   build-image:
-    name: Build Container Image
-    needs: [test]
+    name: Build & Verify Container Image
+    needs: [test, postgres-integration]
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -90,3 +145,19 @@ jobs:
       - name: Build Docker Image
         run: |
           docker build -t chronexa:latest .
+
+      - name: Verify non-root user and offline FastEmbed + FAISS cache inside container
+        run: |
+          docker run --rm --entrypoint python chronexa:latest -c "
+          import getpass, os
+          from pathlib import Path
+          from fastembed import TextEmbedding
+          from fastembed.rerank.cross_encoder import TextCrossEncoder
+          assert getpass.getuser() == 'chronexa', f'Unexpected user: {getpass.getuser()}'
+          cache_dir = os.environ['FASTEMBED_CACHE_PATH']
+          emb_dir = Path(os.environ['EMBEDDINGS_CACHE_DIR'])
+          TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir=cache_dir, local_files_only=True)
+          TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir=cache_dir, local_files_only=True)
+          assert any(emb_dir.glob('*_faiss.bin')), f'Prebuilt FAISS index missing in {emb_dir}'
+          print('Container non-root + offline model/index verification passed.')
+          "

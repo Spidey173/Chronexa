@@ -11,11 +11,20 @@ Features:
 import hashlib
 import logging
 import re
-
-logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
 import numpy as np
+
+from src.core.config import (
+    is_offline_mode,
+    resolve_embeddings_cache_dir,
+    resolve_fastembed_cache_dir,
+)
+from src.domain.records import Unit
+from src.retrieval.vector_store import VectorStoreRepository, FaissVectorStore
+
+logger = logging.getLogger(__name__)
 
 TextEmbedding: Any
 try:
@@ -26,14 +35,6 @@ try:
 except ImportError:
     TextEmbedding = None
     HAS_FASTEMBED = False
-
-from src.core.config import (
-    is_offline_mode,
-    resolve_embeddings_cache_dir,
-    resolve_fastembed_cache_dir,
-)
-from src.domain.records import Unit
-from src.retrieval.vector_store import VectorStoreRepository, FaissVectorStore
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 CACHE_DIR = Path(resolve_embeddings_cache_dir())
