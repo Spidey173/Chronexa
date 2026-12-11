@@ -160,10 +160,11 @@ def apply_date_boost(
         return hits
 
     target_set = set(target_dates)
+    ws_tz = get_workspace_tz()
     boosted = []
     for u, score in hits:
         bonus = 0.0
-        u_date = u.time.strftime("%Y-%m-%d") if u.time else ""
+        u_date = u.time.astimezone(ws_tz).strftime("%Y-%m-%d") if u.time else ""
         if u_date in target_set or any(d in u.text for d in target_set):
             bonus = boost_weight
         boosted.append((u, score + bonus))

@@ -75,7 +75,12 @@ def _propose_action_impl(
         raise HTTPException(status_code=400, detail=f"Invalid as_of timestamp: {str(e)}") from e
 
     try:
-        actions = engine.action_parser.parse(command=req.command, as_of=req.as_of)
+        actions = engine.action_parser.parse(
+            command=req.command,
+            as_of=req.as_of,
+            db=db,
+            tenant_id=current_user.tenant_id,
+        )
     except ActionValidationError as e:
         raise HTTPException(status_code=400, detail=f"Action validation error: {str(e)}") from e
     except Exception as e:
@@ -84,8 +89,10 @@ def _propose_action_impl(
         ) from e
 
     # Cap demo sandbox database writes (max 100 proposals, max 200 audit logs) to prevent storage bloat.
-    # Production enterprise deployments with persistent PostgreSQL retain a complete, append-only immutable audit trail.
-    is_demo_sandbox = bool(settings.DEMO_MODE or settings.CHRONEXA_OFFLINE)
+    # Only active in explicit non-production DEMO_MODE; offline mode never prunes proposals or audit logs.
+    is_demo_sandbox = bool(
+        settings.DEMO_MODE and settings.ENVIRONMENT.strip().lower() != "production"
+    )
     if is_demo_sandbox:
         try:
             prop_count = db.query(ActionProposal).count()

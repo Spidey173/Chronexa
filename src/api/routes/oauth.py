@@ -88,6 +88,7 @@ def link_oauth_tokens(
 
     db_user.oauth_tokens = stored_payload
     audit = AuditLog(
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         action="oauth_tokens_update",
         resource_type="user",
@@ -124,6 +125,7 @@ def revoke_oauth_tokens(
 
     db_user.oauth_tokens = None
     audit = AuditLog(
+        tenant_id=current_user.tenant_id,
         user_id=current_user.id,
         action="oauth_tokens_revoke",
         resource_type="user",

@@ -17,9 +17,10 @@ import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.domain.records import Unit
+from src.domain.records import Unit, get_workspace_tz
 from src.retrieval.bm25 import BM25Index
 from src.retrieval.dense import DenseRetriever
+from src.retrieval.temporal import parse_iso_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -275,10 +276,11 @@ class HybridRetriever:
         existing_ids = {u.id for u, _ in hop1_selected}
         from src.core.config import settings
 
+        ws_tz = get_workspace_tz()
         for u in visible_units:
             if u.id in existing_ids:
                 continue
-            u_date = u.time.strftime("%Y-%m-%d") if u.time else ""
+            u_date = u.time.astimezone(ws_tz).strftime("%Y-%m-%d") if u.time else ""
             is_calendar = (
                 getattr(u, "source_type", "unknown") in settings.CALENDAR_SOURCE_TYPES
                 or "calendar" in u.text.lower()[:80]
@@ -318,6 +320,8 @@ class HybridRetriever:
 
         do_rerank = self.enable_rerank if enable_rerank is None else bool(enable_rerank)
         unit_by_id = {u.id: u for u in visible_units}
+        tenant_ids = {getattr(u, "tenant_id", "default") for u in visible_units}
+        active_tenant_id = next(iter(tenant_ids)) if len(tenant_ids) == 1 else "multi"
         streams = []
 
         # Construct shared BM25 index once for visible units to reuse across all sub-queries
@@ -342,10 +346,11 @@ class HybridRetriever:
             from src.retrieval.temporal import resolve_dates_with_dateparser
             from datetime import datetime
 
+            ws_tz = get_workspace_tz()
             if as_of:
-                as_of_dt = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+                as_of_dt = parse_iso_datetime(as_of, tz=ws_tz).astimezone(ws_tz)
             else:
-                as_of_dt = datetime.now()
+                as_of_dt = datetime.now(ws_tz)
             resolved_dates = resolve_dates_with_dateparser(query, as_of_dt)
             if resolved_dates:
                 # For causal queries, only lightly boost date matches (cause may be on a different date)
@@ -353,7 +358,7 @@ class HybridRetriever:
                 for uid in list(rrf_scores.keys()):
                     u = unit_by_id.get(uid)
                     if u:
-                        u_date = u.time.strftime("%Y-%m-%d") if u.time else ""
+                        u_date = u.time.astimezone(ws_tz).strftime("%Y-%m-%d") if u.time else ""
                         if u_date in resolved_dates or any(d in u.text for d in resolved_dates):
                             rrf_scores[uid] *= boost_factor
         except Exception:
@@ -392,7 +397,7 @@ class HybridRetriever:
         try:
             from src.retrieval.decomposition import decompose_query
 
-            decomp = decompose_query(query, as_of or "", use_llm=True)
+            decomp = decompose_query(query, as_of or "", use_llm=True, tenant_id=active_tenant_id)
             sub_queries = decomp.get("sub_queries", [])
             valid_sqs = [
                 sq.strip()
@@ -447,7 +452,9 @@ class HybridRetriever:
                 if len(hop1_evidence) >= 6:
                     break
 
-            hop2_result = propose_hop2_query(query, as_of or "", hop1_evidence, use_llm=True)
+            hop2_result = propose_hop2_query(
+                query, as_of or "", hop1_evidence, use_llm=True, tenant_id=active_tenant_id
+            )
             if hop2_result.get("needs_hop2") and hop2_result.get("follow_up_query"):
                 follow_up = hop2_result["follow_up_query"].strip()
                 hop2_scores = self._rrf_fuse(

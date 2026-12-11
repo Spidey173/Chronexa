@@ -56,6 +56,13 @@ class IntegrationAPIError(IntegrationError):
         super().__init__(message, code=code, status_code=status_code)
 
 
+class IntegrationTimeoutError(IntegrationAPIError):
+    """Raised on request timeouts where remote side-effect state is ambiguous."""
+
+    def __init__(self, message: str):
+        super().__init__(message, status_code=None, code="timeout_ambiguous")
+
+
 # ---------------------------------------------------------------------------
 # Adapter Abstract Base Class
 # ---------------------------------------------------------------------------
@@ -342,7 +349,7 @@ class LiveAdapter(IntegrationAdapter):
             with httpx.Client(timeout=self.DEFAULT_TIMEOUT) as client:
                 resp = client.request(method, url, json=payload, headers=headers)
         except httpx.TimeoutException as e:
-            raise IntegrationAPIError(f"{service_name} API timed out: {str(e)}") from e
+            raise IntegrationTimeoutError(f"{service_name} API timed out: {str(e)}") from e
         except httpx.RequestError as e:
             raise IntegrationAPIError(f"{service_name} API network error: {str(e)}") from e
 

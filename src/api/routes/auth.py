@@ -7,6 +7,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.api.deps import get_optional_current_user, require_role
@@ -164,11 +165,16 @@ def register_user(req: RegisterRequest, db: Session = Depends(get_db)):
         role=assigned_role,
         oauth_tokens=None,
     )
-    db.add(user)
-    db.flush()
-
-    token_resp, _ = _issue_token_pair(db, user)
-    db.commit()
+    try:
+        db.add(user)
+        db.flush()
+        token_resp, _ = _issue_token_pair(db, user)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=400, detail=f"User with email '{req.email}' already exists"
+        ) from exc
     return token_resp
 
 
@@ -235,21 +241,42 @@ def login_for_access_token(req: LoginRequest, db: Session = Depends(get_db)):
 
 @router.post("/auth/refresh", response_model=TokenResponse, tags=["Auth"])
 def refresh_access_token(req: RefreshTokenRequest, db: Session = Depends(get_db)):
-    """Rotate a valid refresh token and revoke the entire token family if reuse is detected."""
+    """Rotate a valid refresh token atomically and revoke the family if reuse is detected."""
     token_hash = hash_refresh_token(req.refresh_token)
     stored = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
     if not stored:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
 
     now = utcnow()
-    if stored.revoked_at is not None:
-        # Refresh token reuse detected: revoke the entire token family immediately
+    user = db.query(User).filter(User.id == stored.user_id).first()
+    tenant_id = user.tenant_id if user is not None else "default"
+
+    if _as_utc(stored.expires_at) <= now:
+        db.query(RefreshToken).filter(
+            RefreshToken.id == stored.id,
+            RefreshToken.revoked_at.is_(None),
+        ).update({"revoked_at": now}, synchronize_session=False)
+        db.commit()
+        raise HTTPException(status_code=401, detail="Refresh token has expired")
+
+    # Atomically claim this refresh token so concurrent replays cannot rotate it twice
+    claimed = (
+        db.query(RefreshToken)
+        .filter(
+            RefreshToken.id == stored.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .update({"revoked_at": now}, synchronize_session=False)
+    )
+    if claimed != 1:
+        # Refresh token reuse detected (including concurrent replay): revoke entire family
         db.query(RefreshToken).filter(
             RefreshToken.family_id == stored.family_id,
             RefreshToken.revoked_at.is_(None),
         ).update({"revoked_at": now}, synchronize_session=False)
         db.add(
             AuditLog(
+                tenant_id=tenant_id,
                 user_id=stored.user_id,
                 action="refresh_token_reuse_detected",
                 resource_type="refresh_token",
@@ -263,20 +290,15 @@ def refresh_access_token(req: RefreshTokenRequest, db: Session = Depends(get_db)
             detail="Refresh token reuse detected; session family revoked. Please log in again.",
         )
 
-    if _as_utc(stored.expires_at) <= now:
-        stored.revoked_at = now
-        db.commit()
-        raise HTTPException(status_code=401, detail="Refresh token has expired")
-
-    user = db.query(User).filter(User.id == stored.user_id).first()
     if not user:
-        stored.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="User associated with refresh token not found")
 
     token_resp, new_row = _issue_token_pair(db, user, family_id=stored.family_id)
-    stored.revoked_at = now
-    stored.replaced_by_id = new_row.id
+    db.flush()
+    db.query(RefreshToken).filter(RefreshToken.id == stored.id).update(
+        {"replaced_by_id": new_row.id}, synchronize_session=False
+    )
     db.commit()
     return token_resp
 
@@ -329,6 +351,7 @@ def logout_user(
     if current_user is not None:
         db.add(
             AuditLog(
+                tenant_id=current_user.tenant_id,
                 user_id=current_user.id,
                 action="logout",
                 resource_type="user",

@@ -6,6 +6,7 @@
 - Includes a robust heuristic fallback if LLM client is unavailable or returns an error.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -183,15 +184,22 @@ def _fallback_decompose(query: str, as_of: str) -> Dict[str, Any]:
     return {"sub_queries": sub_queries[:3], "entities": entities, "time_references": time_refs}
 
 
-def decompose_query(query: str, as_of: str, use_llm: bool = True) -> Dict[str, Any]:
+def decompose_query(
+    query: str, as_of: str, use_llm: bool = True, tenant_id: str = "default"
+) -> Dict[str, Any]:
     """Decomposes question into 1-3 sub-queries, extracted entities, and temporal refs.
 
-    Checks disk cache first. If not cached, attempts LLM client. Falls back safely if offline.
+    Checks tenant-scoped disk cache first. If not cached, attempts LLM client.
+    Falls back safely if offline.
     """
-    cache_key = f"{query.strip()}||{as_of.strip()}"
+    cache_key = f"{tenant_id}||{query.strip()}||{as_of.strip()}"
     cache = _load_cache(QUERY_CACHE_FILE)
     if cache_key in cache:
         return cache[cache_key]
+    # Backward-compatible read of legacy default-tenant cache entries
+    legacy_key = f"{query.strip()}||{as_of.strip()}"
+    if tenant_id == "default" and legacy_key in cache:
+        return cache[legacy_key]
 
     result = None
     if use_llm:
@@ -296,7 +304,11 @@ def _fallback_two_hop(
 
 
 def propose_hop2_query(
-    query: str, as_of: str, hop1_hits: List[Tuple[Unit, float]], use_llm: bool = True
+    query: str,
+    as_of: str,
+    hop1_hits: List[Tuple[Unit, float]],
+    use_llm: bool = True,
+    tenant_id: str = "default",
 ) -> Dict[str, Any]:
     """Inspects Hop 1 evidence to propose a generic Hop 2 follow-up query or date filter."""
     if not hop1_hits:
@@ -307,7 +319,10 @@ def propose_hop2_query(
             "target_entity": None,
         }
 
-    cache_key = f"{query.strip()}||{as_of.strip()}"
+    evidence_sig = hashlib.sha256(
+        "|".join(f"{u.id}:{u.text[:64]}" for u, _ in hop1_hits[:6]).encode("utf-8")
+    ).hexdigest()[:16]
+    cache_key = f"{tenant_id}||{query.strip()}||{as_of.strip()}||{evidence_sig}"
     cache = _load_cache(TWOHOP_CACHE_FILE)
     if cache_key in cache:
         return cache[cache_key]

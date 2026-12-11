@@ -24,6 +24,7 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+from src.actions.adapters import IntegrationTimeoutError
 from src.actions.executor import ActionExecutor
 from src.actions.state_machine import validate_transition
 from src.core.config import settings
@@ -140,43 +141,73 @@ def reclaim_stale_executions(
             continue
 
         if job.attempts < job.max_attempts:
-            job.status = "pending"
-            job.locked_at = None
-            job.worker_id = None
-            job.next_attempt_at = current
-            job.last_error = "Reclaimed after worker lease timeout"
-            job.updated_at = current
-            reclaimed += 1
+            updated = (
+                db.query(ActionExecution)
+                .filter(
+                    ActionExecution.id == job.id,
+                    ActionExecution.status == "running",
+                    ActionExecution.locked_at == job.locked_at,
+                )
+                .update(
+                    {
+                        "status": "pending",
+                        "locked_at": None,
+                        "worker_id": None,
+                        "next_attempt_at": current,
+                        "last_error": "Reclaimed after worker lease timeout",
+                        "updated_at": current,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if updated == 1:
+                reclaimed += 1
         else:
             err_msg = "Execution failed after worker lease timeout and max attempts exhausted"
-            job.status = "failed"
-            job.locked_at = None
-            job.worker_id = None
-            job.completed_at = current
-            job.updated_at = current
-            job.last_error = err_msg
-            job.result = {"error": err_msg, "attempts": job.attempts}
-
-            proposal = db.query(ActionProposal).filter(ActionProposal.id == job.proposal_id).first()
-            if proposal is not None and proposal.status == "approved":
-                proposal.status = "failed"
-                proposal.execution_result = {"error": err_msg}
-                proposal.updated_at = current
-                db.add(
-                    AuditLog(
-                        user_id=job.approver_id or proposal.user_id,
-                        action="execute",
-                        resource_type="action_proposal",
-                        resource_id=proposal.id,
-                        details={
-                            "status": "failed",
-                            "idempotency_key": job.idempotency_key,
-                            "attempts": job.attempts,
-                            "result": proposal.execution_result,
-                        },
-                    )
+            updated = (
+                db.query(ActionExecution)
+                .filter(
+                    ActionExecution.id == job.id,
+                    ActionExecution.status == "running",
+                    ActionExecution.locked_at == job.locked_at,
                 )
-            reclaimed += 1
+                .update(
+                    {
+                        "status": "failed",
+                        "locked_at": None,
+                        "worker_id": None,
+                        "completed_at": current,
+                        "updated_at": current,
+                        "last_error": err_msg,
+                        "result": {"error": err_msg, "attempts": job.attempts},
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if updated == 1:
+                proposal = (
+                    db.query(ActionProposal).filter(ActionProposal.id == job.proposal_id).first()
+                )
+                if proposal is not None and proposal.status == "approved":
+                    proposal.status = "failed"
+                    proposal.execution_result = {"error": err_msg}
+                    proposal.updated_at = current
+                    db.add(
+                        AuditLog(
+                            tenant_id=proposal.tenant_id,
+                            user_id=job.approver_id or proposal.user_id,
+                            action="execute",
+                            resource_type="action_proposal",
+                            resource_id=proposal.id,
+                            details={
+                                "status": "failed",
+                                "idempotency_key": job.idempotency_key,
+                                "attempts": job.attempts,
+                                "result": proposal.execution_result,
+                            },
+                        )
+                    )
+                reclaimed += 1
 
     if reclaimed > 0:
         db.commit()
@@ -302,6 +333,7 @@ def process_execution_job(
 
             db.add(
                 AuditLog(
+                    tenant_id=proposal.tenant_id,
                     user_id=user_id_for_audit,
                     action="execute",
                     resource_type="action_proposal",
@@ -319,6 +351,7 @@ def process_execution_job(
         except Exception as exc:
             err_time = utcnow()
             err_msg = str(exc)
+            is_ambiguous_timeout = isinstance(exc, IntegrationTimeoutError)
             logger.exception(
                 "Action execution attempt %d/%d failed for proposal %s",
                 job.attempts,
@@ -326,7 +359,8 @@ def process_execution_job(
                 proposal.id,
             )
 
-            if job.attempts < job.max_attempts:
+            # Never blindly auto-retry ambiguous post-dispatch timeouts (risk of duplicate sends)
+            if not is_ambiguous_timeout and job.attempts < job.max_attempts:
                 delay = compute_backoff_seconds(job.attempts)
                 job.status = "pending"
                 job.locked_at = None
@@ -338,22 +372,29 @@ def process_execution_job(
                 db.commit()
                 return "retry_scheduled"
 
-            # Retries exhausted -> mark both job and proposal failed
+            # Retries exhausted or ambiguous timeout -> mark both job and proposal failed
+            failure_payload = {
+                "error": err_msg,
+                "attempts": job.attempts,
+                "ambiguous_timeout": is_ambiguous_timeout,
+                "requires_reconciliation": is_ambiguous_timeout,
+            }
             if proposal.status == "approved":
                 proposal.status = "failed"
-            proposal.execution_result = {"error": err_msg}
+            proposal.execution_result = failure_payload
             proposal.updated_at = err_time
 
             job.status = "failed"
             job.locked_at = None
             job.worker_id = None
             job.last_error = err_msg
-            job.result = {"error": err_msg, "attempts": job.attempts}
+            job.result = failure_payload
             job.completed_at = err_time
             job.updated_at = err_time
 
             db.add(
                 AuditLog(
+                    tenant_id=proposal.tenant_id,
                     user_id=user_id_for_audit,
                     action="execute",
                     resource_type="action_proposal",

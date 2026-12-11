@@ -117,7 +117,7 @@ class FaissVectorStore(VectorStoreRepository):
         legacy_npz = self.storage_dir / "BAAI_bge-small-en-v1_5.npz"
         if legacy_npz.exists():
             try:
-                data = np.load(legacy_npz, allow_pickle=True)
+                data = np.load(legacy_npz, allow_pickle=False)
                 hashes = [str(h) for h in data["hashes"]]
                 vectors = data["vectors"].astype(np.float32)
                 if len(hashes) == len(vectors) and len(hashes) > 0:
@@ -220,8 +220,8 @@ class FaissVectorStore(VectorStoreRepository):
             }
             with open(meta_p, "w", encoding="utf-8") as f:
                 json.dump(meta, f)
-        except (OSError, PermissionError) as e:
-            # Safe read-only serverless fallback
+        except (OSError, PermissionError, RuntimeError) as e:
+            # Safe read-only fallback (FAISS SWIG bindings raise RuntimeError on unwritable paths)
             logger.warning("FAISS index path is read-only (%s); skipping save.", e)
 
     def load(self, path: Optional[Path] = None) -> bool:

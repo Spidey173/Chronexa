@@ -17,7 +17,7 @@ from src.actions.schema import validate_actions_list, ActionValidationError
 from src.core.llm_client import LLMClient
 from src.domain.records import get_workspace_tz
 from src.retrieval.hybrid import HybridRetriever
-from src.ingestion.loader import get_visible_units
+from src.ingestion.loader import get_tenant_visible_units
 from src.retrieval.temporal import parse_iso_datetime
 
 logger = logging.getLogger(__name__)
@@ -399,11 +399,18 @@ class ActionParser:
         # If completely unhandled by deterministic rules
         raise ActionValidationError(f"Unable to parse command into a safe dry-run action: '{cmd}'")
 
-    def parse(self, command: str, as_of: Optional[str] = None) -> List[Dict[str, Any]]:
+    def parse(
+        self,
+        command: str,
+        as_of: Optional[str] = None,
+        db: Optional[Any] = None,
+        tenant_id: str = "default",
+    ) -> List[Dict[str, Any]]:
         """Parses a natural language command into validated, schema-compliant dry-run actions.
 
         Uses active LLM provider if configured; falls back to deterministic rule engine.
         Invariants:
+        - Strict tenant isolation for retrieved memory context and entity prompts
         - Strict schema validation on every action
         - Rejection of unknown types and extra/unknown arguments
         - Never silently turns parsing errors into an empty success
@@ -416,14 +423,20 @@ class ActionParser:
             actions = self._fallback_parse(command, as_of_dt)
             return validate_actions_list(actions)
 
-        visible_units = get_visible_units(as_of_dt)
-        mem_hits = self.retriever.search(command, visible_units, top_k=5)
+        visible_units = get_tenant_visible_units(as_of_dt, db=db, tenant_id=tenant_id)
+        mem_hits = self.retriever.search(command, visible_units, top_k=5, as_of=target_as_of)
         mem_context = "\n".join([f"- {u.text}" for u, _ in mem_hits])
 
         ws_tz = get_workspace_tz()
         tz_str = as_of_dt.astimezone(ws_tz).strftime("%z")
         tz_offset = f"{tz_str[:3]}:{tz_str[3:]}" if tz_str else "+00:00"
-        known_entities_str = self.entities.format_entities_for_prompt()
+        if tenant_id == "default":
+            known_entities_str = self.entities.format_entities_for_prompt()
+        else:
+            known_entities_str = (
+                "Known workspace entities: Use ONLY people, channels, emails, and events "
+                "explicitly present in the Relevant Memory Context below."
+            )
         sys_prompt = SYSTEM_ACTION_PROMPT.format(
             as_of=target_as_of,
             timezone_name=ws_tz.key,

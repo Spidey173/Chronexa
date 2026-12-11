@@ -65,7 +65,7 @@ docker run -p 8000:8000 --env-file .env chronexa:latest
 | `CORS_ALLOWED_ORIGINS` | `None` | Comma-separated extra CORS origins |
 | `FASTEMBED_CACHE_DIR` | `None` | Override FastEmbed ONNX model cache path |
 | `JWT_SECRET_KEY` | Dev fallback | Signing secret for JWT Bearer tokens (must be >= 32 random chars in production) |
-| `JWT_ALGORITHM` / `JWT_EXPIRE_MINUTES` | `HS256` / `1440` | JWT algorithm and expiry |
+| `JWT_ALGORITHM` / `JWT_EXPIRE_MINUTES` | `HS256` / `30` | JWT algorithm and access-token expiry (minutes) |
 | `OAUTH_ENCRYPTION_KEY` | `None` | Fernet key for encrypting stored user OAuth tokens at rest (required in production) |
 | `CHRONEXA_OFFLINE` | `False` | Boolean (`0`/`1`/`true`/`false`/`yes`/`no`); disables external LLM API calls when true |
 | `INTEGRATION_MODE` | `mock` | `mock` or `live` |

@@ -21,6 +21,7 @@ from typing import Deque, Optional, Sequence, Tuple, Union
 
 import anyio
 from fastapi import Request
+from sqlalchemy import text
 
 from src.core.config import settings
 
@@ -193,6 +194,13 @@ class SlidingWindowRateLimiter:
 
             db = SessionLocal()
             try:
+                # Serialize per-IP COUNT+INSERT across PostgreSQL workers to prevent TOCTOU races
+                if db.bind is not None and db.bind.dialect.name == "postgresql":
+                    db.execute(
+                        text("SELECT pg_advisory_xact_lock(hashtext(:client_ip))"),
+                        {"client_ip": client_ip},
+                    )
+
                 db_count = (
                     db.query(RateLimitRecord)
                     .filter(

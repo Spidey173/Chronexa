@@ -89,7 +89,8 @@ def ingest_units(
     tenant_id = current_user.tenant_id
     inserted_count = 0
     updated_count = 0
-    domain_units: List[Unit] = []
+    domain_units_by_id: Dict[str, Unit] = {}
+    batch_rows: Dict[str, MemoryUnit] = {}
 
     for item in req.units:
         try:
@@ -103,11 +104,13 @@ def ingest_units(
         record_id = item.record_id or item.unit_id
         c_hash = _unit_content_hash(tenant_id, item.text)
 
-        existing = (
-            db.query(MemoryUnit)
-            .filter(MemoryUnit.tenant_id == tenant_id, MemoryUnit.unit_id == item.unit_id)
-            .first()
-        )
+        existing = batch_rows.get(item.unit_id)
+        if existing is None:
+            existing = (
+                db.query(MemoryUnit)
+                .filter(MemoryUnit.tenant_id == tenant_id, MemoryUnit.unit_id == item.unit_id)
+                .first()
+            )
         if existing is not None:
             existing.record_id = record_id
             existing.source_type = item.source_type
@@ -118,6 +121,7 @@ def ingest_units(
             existing.edited_at = utcnow()
             existing.deleted_at = None
             existing.metadata_json = item.metadata_json
+            batch_rows[item.unit_id] = existing
             updated_count += 1
         else:
             row = MemoryUnit(
@@ -133,22 +137,23 @@ def ingest_units(
                 metadata_json=item.metadata_json,
             )
             db.add(row)
+            batch_rows[item.unit_id] = row
             inserted_count += 1
 
         meta = item.metadata_json or {}
-        domain_units.append(
-            Unit(
-                id=item.unit_id,
-                record=record_id,
-                time=ev_dt,
-                text=item.text,
-                source_type=item.source_type,
-                speaker=item.speaker,
-                meeting_id=str(meta.get("meeting_id", "")),
-                timestamp_iso=ev_dt.isoformat(),
-                tenant_id=tenant_id,
-            )
+        domain_units_by_id[item.unit_id] = Unit(
+            id=item.unit_id,
+            record=record_id,
+            time=ev_dt,
+            text=item.text,
+            source_type=item.source_type,
+            speaker=item.speaker,
+            meeting_id=str(meta.get("meeting_id", "")),
+            timestamp_iso=ev_dt.isoformat(),
+            tenant_id=tenant_id,
         )
+
+    domain_units = list(domain_units_by_id.values())
 
     job = IngestionJob(
         id=str(uuid.uuid4()),

@@ -11,6 +11,7 @@ Features:
 import hashlib
 import logging
 import re
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -66,6 +67,7 @@ class DenseRetriever:
             index_name=f"{sanitized_name}_faiss",
         )
 
+        self._lock = threading.RLock()
         self.embedding_cache: Dict[str, np.ndarray] = {}
         self._matrix_hashes: List[str] = []
         self._matrix: Optional[np.ndarray] = None
@@ -96,14 +98,15 @@ class DenseRetriever:
         return hashlib.sha256(f"{tenant_id}\0{text}".encode("utf-8")).hexdigest()
 
     def _build_matrix(self):
-        if not self.embedding_cache:
-            self._matrix = None
-            self._hash_to_idx = {}
-            return
-        self._matrix_hashes = list(self.embedding_cache.keys())
-        self._hash_to_idx = {h: i for i, h in enumerate(self._matrix_hashes)}
-        vecs = [self.embedding_cache[h] for h in self._matrix_hashes]
-        self._matrix = np.ascontiguousarray(np.array(vecs, dtype=np.float32))
+        with self._lock:
+            if not self.embedding_cache:
+                self._matrix = None
+                self._hash_to_idx = {}
+                return
+            self._matrix_hashes = list(self.embedding_cache.keys())
+            self._hash_to_idx = {h: i for i, h in enumerate(self._matrix_hashes)}
+            vecs = [self.embedding_cache[h] for h in self._matrix_hashes]
+            self._matrix = np.ascontiguousarray(np.array(vecs, dtype=np.float32))
 
     def _load_disk_cache(self):
         # 1. First check if vector_store has items
@@ -121,7 +124,7 @@ class DenseRetriever:
         # 2. Check legacy cache file
         if self.cache_file.exists():
             try:
-                data = np.load(self.cache_file, allow_pickle=True)
+                data = np.load(self.cache_file, allow_pickle=False)
                 hashes = [str(h) for h in data["hashes"]]
                 vectors = data["vectors"].astype(np.float32)
                 for h, vec in zip(hashes, vectors):
@@ -139,133 +142,146 @@ class DenseRetriever:
                 logger.warning("Failed to load disk cache (%s); rebuilding.", e)
 
     def _save_disk_cache(self):
-        try:
-            hashes = list(self.embedding_cache.keys())
-            vectors = np.array(list(self.embedding_cache.values()), dtype=np.float32)
-            if hashes:
-                self.vector_store.add(hashes, vectors)
-                self.vector_store.save()
-            np.savez_compressed(self.cache_file, hashes=np.array(hashes), vectors=vectors)
-            self._build_matrix()
-        except Exception as e:
-            logger.warning("Failed to save disk cache: %s", e)
+        with self._lock:
+            try:
+                hashes = list(self.embedding_cache.keys())
+                vectors = np.array(list(self.embedding_cache.values()), dtype=np.float32)
+                if hashes:
+                    self.vector_store.add(hashes, vectors)
+                    self.vector_store.save()
+                np.savez_compressed(self.cache_file, hashes=np.array(hashes), vectors=vectors)
+            except Exception as e:
+                logger.warning("Failed to save disk cache: %s", e)
+            finally:
+                # Always rebuild the in-memory search matrix even if disk persistence failed
+                self._build_matrix()
 
     def is_available(self) -> bool:
         """Returns True if the dense retriever has an active model or cached vectors."""
-        return self.model is not None or bool(self.embedding_cache) or self.vector_store.count() > 0
+        with self._lock:
+            return (
+                self.model is not None
+                or bool(self.embedding_cache)
+                or self.vector_store.count() > 0
+            )
 
     def _get_embedding(self, text: str, tenant_id: str = "default") -> Optional[np.ndarray]:
         h = self._text_hash(text, tenant_id=tenant_id)
-        if h not in self.embedding_cache:
-            vec = self.vector_store.get(h)
-            if vec is not None:
-                self.embedding_cache[h] = vec
-                return vec
-            if self.model is not None:
-                emb = list(self.model.embed([text]))[0]
-                norm = np.linalg.norm(emb)
-                normed = emb / norm if norm > 0 else emb
-                self.embedding_cache[h] = normed
-                self.vector_store.add([h], np.array([normed], dtype=np.float32))
-                self.vector_store.save()
-            else:
-                return None
-        return self.embedding_cache[h]
-
-    def warm_cache(self, units: List[Unit]):
-        """Pre-embed units in batches and persist to disk cache and vector store."""
-        uncached_texts = []
-        uncached_hashes = []
-        for u in units:
-            h = self._text_hash(u.text, tenant_id=getattr(u, "tenant_id", "default"))
-            if h not in self.embedding_cache and not self.vector_store.contains(h):
-                uncached_texts.append(u.text)
-                uncached_hashes.append(h)
-            elif h not in self.embedding_cache:
+        with self._lock:
+            if h not in self.embedding_cache:
                 vec = self.vector_store.get(h)
                 if vec is not None:
                     self.embedding_cache[h] = vec
+                    return vec
+                if self.model is not None:
+                    emb = list(self.model.embed([text]))[0]
+                    norm = np.linalg.norm(emb)
+                    normed = emb / norm if norm > 0 else emb
+                    self.embedding_cache[h] = normed
+                    self.vector_store.add([h], np.array([normed], dtype=np.float32))
+                    self.vector_store.save()
+                else:
+                    return None
+            return self.embedding_cache[h]
 
-        if not uncached_texts or self.model is None:
-            return
+    def warm_cache(self, units: List[Unit]):
+        """Pre-embed units in batches and persist to disk cache and vector store."""
+        with self._lock:
+            uncached_texts = []
+            uncached_hashes = []
+            for u in units:
+                h = self._text_hash(u.text, tenant_id=getattr(u, "tenant_id", "default"))
+                if h not in self.embedding_cache and not self.vector_store.contains(h):
+                    uncached_texts.append(u.text)
+                    uncached_hashes.append(h)
+                elif h not in self.embedding_cache:
+                    vec = self.vector_store.get(h)
+                    if vec is not None:
+                        self.embedding_cache[h] = vec
 
-        # Deduplicate while preserving mapping
-        unique_map = {}
-        for h, txt in zip(uncached_hashes, uncached_texts):
-            if h not in unique_map:
-                unique_map[h] = txt
+            if not uncached_texts or self.model is None:
+                if self.embedding_cache and self._matrix is None:
+                    self._build_matrix()
+                return
 
-        unique_hashes = list(unique_map.keys())
-        unique_texts = [unique_map[h] for h in unique_hashes]
+            # Deduplicate while preserving mapping
+            unique_map = {}
+            for h, txt in zip(uncached_hashes, uncached_texts):
+                if h not in unique_map:
+                    unique_map[h] = txt
 
-        logger.info("Embedding %d new texts with %s", len(unique_texts), self.model_name)
-        embeddings = list(self.model.embed(unique_texts, batch_size=64))
-        new_vecs = []
-        for h, emb in zip(unique_hashes, embeddings):
-            norm = np.linalg.norm(emb)
-            normed = emb / norm if norm > 0 else emb
-            self.embedding_cache[h] = normed
-            new_vecs.append(normed)
+            unique_hashes = list(unique_map.keys())
+            unique_texts = [unique_map[h] for h in unique_hashes]
 
-        if new_vecs:
-            self.vector_store.add(unique_hashes, np.array(new_vecs, dtype=np.float32))
-            self.vector_store.save()
+            logger.info("Embedding %d new texts with %s", len(unique_texts), self.model_name)
+            embeddings = list(self.model.embed(unique_texts, batch_size=64))
+            new_vecs = []
+            for h, emb in zip(unique_hashes, embeddings):
+                norm = np.linalg.norm(emb)
+                normed = emb / norm if norm > 0 else emb
+                self.embedding_cache[h] = normed
+                new_vecs.append(normed)
 
-        self._save_disk_cache()
-        logger.info("Cached %d embeddings in FAISS vector store", len(unique_texts))
+            if new_vecs:
+                self.vector_store.add(unique_hashes, np.array(new_vecs, dtype=np.float32))
+                self.vector_store.save()
+
+            self._save_disk_cache()
+            logger.info("Cached %d embeddings in FAISS vector store", len(unique_texts))
 
     def search(self, query: str, units: List[Unit], top_k: int = 20) -> List[Tuple[Unit, float]]:
         """Rank visible units by cosine similarity against the query."""
         if not units:
             return []
 
-        self.warm_cache(units)
-        q_emb = self._get_embedding(query)
+        with self._lock:
+            self.warm_cache(units)
+            q_emb = self._get_embedding(query)
 
-        if q_emb is None or not np.any(q_emb):
-            return []
-
-        # Use FAISS / matrix vector store scoring
-        if self._matrix is not None and self._hash_to_idx:
-            row_indices = []
-            valid_units = []
-            for u in units:
-                h = self._text_hash(u.text, tenant_id=getattr(u, "tenant_id", "default"))
-                idx = self._hash_to_idx.get(h)
-                if idx is not None:
-                    row_indices.append(idx)
-                    valid_units.append(u)
-
-            if not row_indices:
+            if q_emb is None or not np.any(q_emb):
                 return []
 
-            sub_matrix = self._matrix[row_indices]
-            scores = np.dot(sub_matrix, q_emb)
-            top_n = min(top_k, len(scores))
-            ranked_indices = np.argsort(-scores)[:top_n]
-            return [(valid_units[idx], float(scores[idx])) for idx in ranked_indices]
+            # Use FAISS / matrix vector store scoring
+            if self._matrix is not None and self._hash_to_idx:
+                row_indices = []
+                valid_units = []
+                for u in units:
+                    h = self._text_hash(u.text, tenant_id=getattr(u, "tenant_id", "default"))
+                    idx = self._hash_to_idx.get(h)
+                    if idx is not None:
+                        row_indices.append(idx)
+                        valid_units.append(u)
 
-        # Fallback if matrix not yet initialized
-        doc_embs = []
-        valid_units = []
-        for u in units:
-            t_id = getattr(u, "tenant_id", "default")
-            h = self._text_hash(u.text, tenant_id=t_id)
-            emb = self.embedding_cache.get(h) or self.vector_store.get(h)
-            if emb is not None and np.any(emb):
-                doc_embs.append(emb)
-                valid_units.append(u)
-            elif self.model is not None:
-                emb = self._get_embedding(u.text, tenant_id=t_id)
+                if not row_indices:
+                    return []
+
+                sub_matrix = self._matrix[row_indices]
+                scores = np.dot(sub_matrix, q_emb)
+                top_n = min(top_k, len(scores))
+                ranked_indices = np.argsort(-scores)[:top_n]
+                return [(valid_units[idx], float(scores[idx])) for idx in ranked_indices]
+
+            # Fallback if matrix not yet initialized
+            doc_embs = []
+            valid_units = []
+            for u in units:
+                t_id = getattr(u, "tenant_id", "default")
+                h = self._text_hash(u.text, tenant_id=t_id)
+                emb = self.embedding_cache.get(h) or self.vector_store.get(h)
                 if emb is not None and np.any(emb):
                     doc_embs.append(emb)
                     valid_units.append(u)
+                elif self.model is not None:
+                    emb = self._get_embedding(u.text, tenant_id=t_id)
+                    if emb is not None and np.any(emb):
+                        doc_embs.append(emb)
+                        valid_units.append(u)
 
-        if not doc_embs:
-            return []
+            if not doc_embs:
+                return []
 
-        doc_embs_arr = np.array(doc_embs)
-        scores = np.dot(doc_embs_arr, q_emb)
+            doc_embs_arr = np.array(doc_embs)
+            scores = np.dot(doc_embs_arr, q_emb)
 
-        ranked_indices = np.argsort(-scores)[:top_k]
-        return [(valid_units[idx], float(scores[idx])) for idx in ranked_indices]
+            ranked_indices = np.argsort(-scores)[:top_k]
+            return [(valid_units[idx], float(scores[idx])) for idx in ranked_indices]
