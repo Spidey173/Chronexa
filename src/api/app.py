@@ -1,9 +1,6 @@
 """FastAPI Application factory and lifespan configuration."""
 
 import logging
-import time
-from collections import defaultdict
-from typing import Dict, List
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request, status
@@ -13,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.core.config import settings, ROOT_DIR, validate_production_security
+from src.api.rate_limit import SlidingWindowRateLimiter, extract_client_ip
 from src.api.routes import router
 from src.api.deps import EngineState
 from src.db.session import engine, Base
@@ -21,96 +19,22 @@ logger = logging.getLogger(__name__)
 
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 
-# In-memory per-IP sliding window rate limiter
-_RATE_LIMIT_PER_MINUTE = getattr(settings, "RATE_LIMIT_PER_MINUTE", 60)
-_RATE_LIMIT_WINDOW_SEC = 60.0
-_ip_request_timestamps: Dict[str, List[float]] = defaultdict(list)
+# Static/health paths that skip persistent DB rate-limit round trips
+_SKIP_DB_RATE_LIMIT_PATHS = frozenset(
+    {"/", "/health", "/api/health", "/styles.css", "/data.js", "/app.js"}
+)
+
+rate_limiter = SlidingWindowRateLimiter(
+    max_requests=getattr(settings, "RATE_LIMIT_PER_MINUTE", 60),
+    window_sec=60.0,
+    max_tracked_ips=getattr(settings, "RATE_LIMIT_MAX_TRACKED_IPS", 10000),
+    prune_interval_sec=getattr(settings, "RATE_LIMIT_PRUNE_INTERVAL_SEC", 60.0),
+)
 
 
-def _is_rate_limited(client_ip: str, check_db: bool = True) -> bool:
-    """Two-tier sliding window rate limiter:
-    1. Tier 1: Fast in-memory per-instance sliding window cache (0ms overhead, protects container).
-    2. Tier 2: Neon PostgreSQL persistent table for distributed multi-instance serverless.
-    Fails open to Tier 1 if Neon is slow or unreachable; skips Tier 2 on health checks.
-    """
-    now = time.time()
-    cutoff = now - _RATE_LIMIT_WINDOW_SEC
-
-    # Tier 1: In-memory sliding window check
-    timestamps = [t for t in _ip_request_timestamps[client_ip] if t > cutoff]
-    if len(timestamps) >= _RATE_LIMIT_PER_MINUTE:
-        _ip_request_timestamps[client_ip] = timestamps
-        return True
-
-    # Tier 2: Persistent database-backed check for distributed serverless functions
-    if (
-        check_db
-        and getattr(settings, "DATABASE_URL", None)
-        and "postgresql" in settings.DATABASE_URL
-        and not getattr(settings, "DEMO_MODE", False)
-    ):
-        try:
-            import random
-            from src.db.session import SessionLocal
-            from src.db.models import RateLimitRecord
-
-            db = SessionLocal()
-            try:
-                # Query recent requests in sliding window
-                db_count = (
-                    db.query(RateLimitRecord)
-                    .filter(
-                        RateLimitRecord.client_ip == client_ip, RateLimitRecord.timestamp > cutoff
-                    )
-                    .count()
-                )
-                if db_count >= _RATE_LIMIT_PER_MINUTE:
-                    return True
-                # Record event in database
-                db.add(RateLimitRecord(client_ip=client_ip, timestamp=now))
-                # Probabilistic pruning (~10% of requests) cleans old records across instances
-                if random.random() < 0.10:
-                    db.query(RateLimitRecord).filter(
-                        RateLimitRecord.timestamp < cutoff - 60
-                    ).delete(synchronize_session=False)
-                db.commit()
-            finally:
-                db.close()
-        except Exception:
-            # Intentionally fail open to Tier 1 in-memory limiter if the DB is slow or unreachable
-            logger.warning(
-                "Persistent rate-limit DB check failed for client %s; falling back to in-memory limiter.",
-                client_ip,
-                exc_info=True,
-            )
-
-    timestamps.append(now)
-    _ip_request_timestamps[client_ip] = timestamps
-    return False
-
-
-def reset_rate_limits():
+def reset_rate_limits() -> None:
     """Helper for testing to reset rate limit states."""
-    _ip_request_timestamps.clear()
-    if (
-        getattr(settings, "DATABASE_URL", None)
-        and "postgresql" in settings.DATABASE_URL
-        and not getattr(settings, "DEMO_MODE", False)
-    ):
-        try:
-            from src.db.session import SessionLocal
-            from src.db.models import RateLimitRecord
-
-            db = SessionLocal()
-            try:
-                db.query(RateLimitRecord).delete()
-                db.commit()
-            finally:
-                db.close()
-        except Exception:
-            logger.warning(
-                "Failed to reset persistent rate-limit records in database.", exc_info=True
-            )
+    rate_limiter.reset()
 
 
 @asynccontextmanager
@@ -161,10 +85,10 @@ async def security_and_limits_middleware(request: Request, call_next):
             },
         )
 
-    # 2. Per-IP Rate Limiting (60 requests/minute)
-    client_ip = request.client.host if request.client else "127.0.0.1"
-    is_health = path in ("/health", "/api/health")
-    if _is_rate_limited(client_ip, check_db=(not is_health)):
+    # 2. Per-IP Rate Limiting (60 requests/minute) with trusted-proxy IP resolution
+    client_ip = extract_client_ip(request)
+    skip_db = path in _SKIP_DB_RATE_LIMIT_PATHS or path.startswith("/js/")
+    if await rate_limiter.is_rate_limited_async(client_ip, check_db=(not skip_db)):
         return JSONResponse(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             content={

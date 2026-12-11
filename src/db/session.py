@@ -10,7 +10,7 @@ db_url = settings.DATABASE_URL or "sqlite:///./chronexa.db"
 connect_args: Dict[str, Any] = {}
 
 if db_url.startswith("postgresql"):
-    # PostgreSQL connection (e.g. Neon serverless / Render)
+    # PostgreSQL connection (e.g. Neon serverless / Render / Docker Compose)
     try:
         import psycopg2  # noqa: F401
 
@@ -22,6 +22,10 @@ if db_url.startswith("postgresql"):
     engine = create_engine(
         db_url,
         pool_pre_ping=True,
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW,
+        pool_recycle=settings.DB_POOL_RECYCLE,
+        pool_timeout=settings.DB_POOL_TIMEOUT,
     )
 elif settings.DEMO_MODE or db_url == "sqlite:///:memory:":
     # Read-only serverless DEMO_MODE fallback: in-memory state shared across warm instance
@@ -46,9 +50,12 @@ Base = declarative_base()
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency for obtaining a database session."""
+    """FastAPI dependency for obtaining a database session with explicit rollback on error."""
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()

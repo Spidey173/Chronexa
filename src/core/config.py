@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # Service & Database
     ENVIRONMENT: str = "development"
     DATABASE_URL: str = "sqlite:///./chronexa.db"
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
+    DB_POOL_RECYCLE: int = 1800
+    DB_POOL_TIMEOUT: int = 30
     AUTO_CREATE_TABLES: bool = False
     DEMO_MODE: bool = False
     HOST: str = "127.0.0.1"
@@ -59,6 +63,9 @@ class Settings(BaseSettings):
 
     # Rate Limiting & Networking
     RATE_LIMIT_PER_MINUTE: int = 60
+    RATE_LIMIT_MAX_TRACKED_IPS: int = 10000
+    RATE_LIMIT_PRUNE_INTERVAL_SEC: float = 60.0
+    TRUSTED_PROXIES: Optional[str] = None
     CORS_ALLOWED_ORIGINS: Optional[str] = None
     FASTEMBED_CACHE_DIR: Optional[str] = None
 
