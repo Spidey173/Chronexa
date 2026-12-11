@@ -23,7 +23,7 @@ except ImportError:
     TextCrossEncoder = None
     HAS_FASTEMBED_RERANK = False
 
-from eval_harness.records import Unit
+from src.domain.records import Unit
 
 
 class CrossEncoderReranker:
@@ -39,23 +39,10 @@ class CrossEncoderReranker:
         self.max_chars = max_chars
         self.threads = threads
         self.batch_size = batch_size
-        import os
-        from pathlib import Path
+        from src.core.config import is_offline_mode, resolve_fastembed_cache_dir
 
-        if not cache_dir:
-            from src.core.config import settings
-
-            cache_dir = (
-                settings.FASTEMBED_CACHE_DIR
-                or os.environ.get("FASTEMBED_CACHE_DIR")
-                or os.environ.get("FASTEMBED_CACHE_PATH")
-            )
-            if not cache_dir:
-                root_dir = Path(__file__).resolve().parent.parent.parent
-                bundled = root_dir / "fastembed_cache"
-                if bundled.exists():
-                    cache_dir = str(bundled)
-        self.cache_dir = cache_dir
+        self.cache_dir = resolve_fastembed_cache_dir(cache_dir)
+        offline = is_offline_mode()
 
         self.encoder = None
         self.load_time_sec = 0.0
@@ -63,7 +50,10 @@ class CrossEncoderReranker:
             try:
                 t0 = time.time()
                 self.encoder = TextCrossEncoder(
-                    model_name=model_name, cache_dir=cache_dir, threads=threads
+                    model_name=model_name,
+                    cache_dir=self.cache_dir,
+                    threads=threads,
+                    local_files_only=offline,
                 )
                 self.load_time_sec = time.time() - t0
             except Exception as e:

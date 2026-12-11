@@ -7,18 +7,12 @@ Loads records into memory, then filters strictly by `as_of` timestamp:
 - Supports enriched contextual windowing (speaker turns, surrounding dialog, rich metadata)
 """
 
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
-# Add project root to sys.path so eval_harness can be imported
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
-
-from eval_harness import records
-from eval_harness.records import Unit
+from src.domain import records
+from src.domain.records import Unit
 from src.core.config import DATA_DIR
 from src.ingestion.chunker import load_enriched_records
 from src.retrieval.temporal import parse_iso_datetime
@@ -60,20 +54,20 @@ def _get_raw_records(data_dir: Path = DATA_DIR, enriched: bool = False):
     path_key = str(data_dir.resolve())
     if enriched:
         if path_key not in _ENRICHED_CACHE:
-            units, deleted, edits = load_enriched_records(data_dir)
-            _ENRICHED_CACHE[path_key] = (units, deleted, edits)
+            enriched_units, deleted, edits = load_enriched_records(data_dir)
+            _ENRICHED_CACHE[path_key] = (enriched_units, deleted, edits)
         return _ENRICHED_CACHE[path_key]
     else:
         if path_key not in _CACHE:
-            units, deleted, edits = records.load(data_dir)
-            _CACHE[path_key] = (units, deleted, edits)
+            raw_units, deleted, edits = records.load(data_dir)
+            _CACHE[path_key] = (raw_units, deleted, edits)
         return _CACHE[path_key]
 
 
 def get_visible_units(as_of: Any, data_dir: Path = DATA_DIR, enriched: bool = True) -> List[Unit]:
     """Returns all units visible at `as_of` without re-reading files from disk.
 
-    Follows the strict temporal boundary logic of eval_harness/records.py:visible.
+    Follows the strict temporal boundary logic of src/domain/records.py:visible.
     Safely parses timezone-aware and naive datetimes.
     """
     as_of_dt = parse_iso_datetime(as_of)

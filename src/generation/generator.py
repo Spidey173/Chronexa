@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
-from eval_harness.records import Unit
+from src.domain.records import Unit
 from src.generation.prompt import SYSTEM_PROMPT, USER_TEMPLATE
 from src.core.llm_client import LLMClient
 

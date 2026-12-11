@@ -41,7 +41,7 @@ jobs:
         python-version: ["3.11", "3.12"]
 
     env:
-      PYTHONPATH: "eval_harness:."
+      PYTHONPATH: "."
       CHRONEXA_OFFLINE: "1"
 
     steps:

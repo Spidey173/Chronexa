@@ -1,10 +1,12 @@
 # Chronexa Containerized Production Service
 FROM python:3.11-slim
 
-# Prevent Python from writing .pyc files and buffer stdout/stderr
+# Prevent Python from writing .pyc files, buffer stdout/stderr, and pin FastEmbed cache
+# FASTEMBED_CACHE_PATH is natively read by fastembed.common.utils.define_cache_dir
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/eval_harness:/app \
+    PYTHONPATH=/app \
+    FASTEMBED_CACHE_PATH=/opt/fastembed_cache \
     CHRONEXA_OFFLINE=1
 
 # Install runtime system dependencies
@@ -13,31 +15,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user and application directory
-RUN useradd -m -u 1000 -s /bin/bash chronexa
+# Create non-root user, application directory, and model cache directory with proper ownership
+RUN useradd -m -u 1000 -s /bin/bash chronexa && \
+    mkdir -p /app /opt/fastembed_cache && \
+    chown -R chronexa:chronexa /app /opt/fastembed_cache /home/chronexa
+
 WORKDIR /app
 
-# Install Python dependencies
+# Install Python dependencies (cached independently of application source changes)
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Pre-download FastEmbed ONNX models at build time so there is zero cold-start delay
-RUN python -c "\
-from fastembed import TextEmbedding; \
-TextEmbedding('BAAI/bge-small-en-v1.5'); \
-from fastembed.rerank.cross_encoder import TextCrossEncoder; \
-TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2'); \
-print('FastEmbed ONNX models pre-downloaded successfully.')"
-
-# Copy application source code and data assets
-COPY . .
-
-# Set proper ownership for non-root user
-RUN chown -R chronexa:chronexa /app /home/chronexa
-
-# Switch to non-root user
+# Switch to non-root user before pre-downloading ONNX models so files are owned by chronexa
 USER chronexa
+
+# Pre-download FastEmbed ONNX models into the explicit runtime cache path and verify offline load
+RUN python -c "\
+import os; \
+cache_dir = os.environ['FASTEMBED_CACHE_PATH']; \
+from fastembed import TextEmbedding; \
+from fastembed.rerank.cross_encoder import TextCrossEncoder; \
+TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir=cache_dir); \
+TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir=cache_dir); \
+TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir=cache_dir, local_files_only=True); \
+TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir=cache_dir, local_files_only=True); \
+print('FastEmbed ONNX models pre-downloaded and verified offline in', cache_dir)"
+
+# Copy application source code and data assets with non-root ownership (last layer for build cache)
+COPY --chown=chronexa:chronexa . .
 
 # Expose default HTTP port
 EXPOSE 8000

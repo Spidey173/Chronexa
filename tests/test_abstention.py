@@ -1,7 +1,7 @@
 """Tests for calibrated abstention on unanswerable and missing memory queries using pytest."""
 
 import pytest
-from eval_harness.records import Unit
+from src.domain.records import Unit
 from src.generation.generator import AnswerGenerator
 from src.retrieval.temporal import parse_iso_datetime
 

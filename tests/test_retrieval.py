@@ -50,7 +50,7 @@ def test_synonym_expansion_retrieves_agreements(retriever):
 def test_fastembed_missing_dense_fallback_to_bm25():
     """Verifies reduced functionality when fastembed is unavailable: dense returns [] and hybrid gracefully uses pure BM25."""
     from src.retrieval.dense import DenseRetriever
-    from eval_harness.records import Unit
+    from src.domain.records import Unit
     import tempfile
     from pathlib import Path
 
@@ -76,7 +76,7 @@ def test_fastembed_missing_dense_fallback_to_bm25():
 def test_fastembed_missing_reranker_passthrough():
     """Verifies cross-encoder reranker acts as a safe passthrough when model is unavailable."""
     from src.retrieval.reranker import CrossEncoderReranker
-    from eval_harness.records import Unit
+    from src.domain.records import Unit
 
     reranker = CrossEncoderReranker()
     reranker.encoder = None  # Force cross-encoder unavailable

@@ -14,7 +14,7 @@ if [ ! -d ".venv" ]; then
 fi
 
 PYTHON=".venv/bin/python"
-export PYTHONPATH="eval_harness:."
+export PYTHONPATH="."
 
 # 2. Check environment variables
 if [ ! -f ".env" ] && [ -f ".env.example" ]; then

@@ -6,15 +6,10 @@ validates each output against strict schemas, and writes predictions.
 
 import argparse
 import json
-import sys
+import os
 import time
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
-
-import os
 from src.core.config import EVALS_DIR, OUTPUTS_DIR
 from src.actions.parser import ActionParser
 

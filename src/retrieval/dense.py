@@ -27,7 +27,7 @@ except ImportError:
     TextEmbedding = None
     HAS_FASTEMBED = False
 
-from eval_harness.records import Unit
+from src.domain.records import Unit
 from src.retrieval.vector_store import VectorStoreRepository, FaissVectorStore
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -66,23 +66,19 @@ class DenseRetriever:
         self._hash_to_idx: Dict[str, int] = {}
 
         self._load_disk_cache()
-        import os
-        from src.core.config import settings
+        from src.core.config import is_offline_mode, resolve_fastembed_cache_dir
 
-        fastembed_cache = (
-            settings.FASTEMBED_CACHE_DIR
-            or os.environ.get("FASTEMBED_CACHE_DIR")
-            or os.environ.get("FASTEMBED_CACHE_PATH")
-        )
-        if not fastembed_cache:
-            bundled = ROOT_DIR / "fastembed_cache"
-            if bundled.exists():
-                fastembed_cache = str(bundled)
+        self.fastembed_cache_dir = resolve_fastembed_cache_dir()
+        offline = is_offline_mode()
 
         self.model: Any = None
         if HAS_FASTEMBED and TextEmbedding is not None:
             try:
-                self.model = TextEmbedding(model_name=model_name, cache_dir=fastembed_cache)
+                self.model = TextEmbedding(
+                    model_name=model_name,
+                    cache_dir=self.fastembed_cache_dir,
+                    local_files_only=offline,
+                )
             except Exception as e:
                 self.model = None
                 logger.warning(

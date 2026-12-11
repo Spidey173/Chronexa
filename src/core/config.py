@@ -163,3 +163,29 @@ def is_offline_mode() -> bool:
     if env_val is not None:
         return parse_bool_env(env_val, default=settings.CHRONEXA_OFFLINE)
     return settings.CHRONEXA_OFFLINE
+
+
+def resolve_fastembed_cache_dir(override: Optional[str] = None) -> Optional[str]:
+    """Resolve the FastEmbed ONNX model cache directory consistently across build and runtime.
+
+    Precedence:
+    1. Explicit `override` argument
+    2. `FASTEMBED_CACHE_PATH` (native FastEmbed environment variable)
+    3. `FASTEMBED_CACHE_DIR` env var or `settings.FASTEMBED_CACHE_DIR` (legacy Chronexa override)
+    4. Repository-bundled `fastembed_cache/` directory if present
+    5. `None` (delegates to FastEmbed's default cache resolution)
+    """
+    candidates = (
+        override,
+        os.environ.get("FASTEMBED_CACHE_PATH"),
+        os.environ.get("FASTEMBED_CACHE_DIR"),
+        settings.FASTEMBED_CACHE_DIR,
+    )
+    for candidate in candidates:
+        if candidate and candidate.strip():
+            return candidate.strip()
+
+    bundled = ROOT_DIR / "fastembed_cache"
+    if bundled.exists():
+        return str(bundled)
+    return None

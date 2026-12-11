@@ -11,16 +11,10 @@ Serves endpoints:
 
 import argparse
 import logging
-import sys
-from pathlib import Path
 
 import uvicorn
 
-_ROOT_DIR = str(Path(__file__).resolve().parent.parent)
-if _ROOT_DIR not in sys.path:
-    sys.path.insert(0, _ROOT_DIR)
-
-from src.core.config import settings  # noqa: E402
+from src.core.config import settings
 
 logger = logging.getLogger(__name__)
 

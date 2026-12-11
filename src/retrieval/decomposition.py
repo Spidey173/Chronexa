@@ -19,7 +19,7 @@ try:
     import dateparser
 except ImportError:
     dateparser = None
-from eval_harness.records import Unit
+from src.domain.records import Unit
 from src.core.config import is_offline_mode
 from src.retrieval.temporal import DATE_INDICATORS
 
@@ -82,15 +82,11 @@ def _call_repo_llm(prompt: str, system: str = "") -> Optional[str]:
         from src.core.llm_client import LLMClient
 
         client = LLMClient()
-        if client.provider in ("openai", "groq", "anthropic", "gemini"):
+        if client.provider in ("openai", "groq", "anthropic", "gemini", "claude-cli"):
             sys_prompt = (
                 system or "You are a search query decomposition engine. Output strictly valid JSON."
             )
-            return client.call(sys_prompt, prompt)
-        elif client.provider == "claude-cli":
-            from eval_harness.llm import ask
-
-            out = ask(prompt, system=system or "You are a concise JSON-only assistant.")
+            out = client.call(sys_prompt, prompt)
             if out and not out.startswith("ERROR:") and "not logged in" not in out.lower():
                 return out
     except Exception:

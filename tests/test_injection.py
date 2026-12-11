@@ -1,6 +1,6 @@
 """Tests for indirect prompt injection defense and untrusted content handling using pytest."""
 
-from eval_harness.records import Unit
+from src.domain.records import Unit
 from src.generation.generator import AnswerGenerator
 from src.retrieval.temporal import parse_iso_datetime
 

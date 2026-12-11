@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from typing import Dict, List, Optional, Set, Tuple
-from eval_harness.records import Unit
+from src.domain.records import Unit
 
 STOPWORDS = {
     "a",
