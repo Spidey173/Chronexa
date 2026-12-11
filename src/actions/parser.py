@@ -10,7 +10,7 @@ import json
 import logging
 import re
 from typing import Dict, List, Any, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from src.actions.entities import EntityResolver
 from src.actions.schema import validate_actions_list, ActionValidationError
@@ -218,8 +218,14 @@ class ActionParser:
                     hour = 0
                 ev_st = ev.get("start", {}).get("dateTime", "")
                 base_date = ev_st[:10] if ev_st else as_of_dt.strftime("%Y-%m-%d")
-                st_iso = f"{base_date}T{hour:02d}:{minute:02d}:00{tz_formatted}"
-                en_iso = f"{base_date}T{hour + 1:02d}:{minute:02d}:00{tz_formatted}"
+                ws_tz = get_workspace_tz()
+                base_d = datetime.strptime(base_date, "%Y-%m-%d")
+                st_dt = datetime(
+                    base_d.year, base_d.month, base_d.day, hour, minute, 0, tzinfo=ws_tz
+                )
+                en_dt = (st_dt.astimezone(timezone.utc) + timedelta(hours=1)).astimezone(ws_tz)
+                st_iso = st_dt.isoformat()
+                en_iso = en_dt.isoformat()
                 return [
                     {
                         "type": "calendar.update_event",
@@ -250,13 +256,16 @@ class ActionParser:
             minute = int(parts[1]) if len(parts) > 1 else 0
             if is_pm and hour < 12:
                 hour += 12
-            start_dt = target_day.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            end_dt = start_dt + timedelta(minutes=dur_mins)
-
-            st_iso = (
-                f"{start_dt.strftime('%Y-%m-%d')}T{start_dt.strftime('%H:%M:%S')}{tz_formatted}"
+            ws_tz = get_workspace_tz()
+            start_dt = datetime(
+                target_day.year, target_day.month, target_day.day, hour, minute, 0, tzinfo=ws_tz
             )
-            en_iso = f"{end_dt.strftime('%Y-%m-%d')}T{end_dt.strftime('%H:%M:%S')}{tz_formatted}"
+            end_dt = (start_dt.astimezone(timezone.utc) + timedelta(minutes=dur_mins)).astimezone(
+                ws_tz
+            )
+
+            st_iso = start_dt.isoformat()
+            en_iso = end_dt.isoformat()
             if "@" in who:
                 attendee_email = who.strip()
             elif allow_default_entities:
@@ -289,11 +298,10 @@ class ActionParser:
             task_text = m_rem_ev.group(2).strip()
             ev = self.entities.find_event(ev_name) if allow_default_entities else None
             if ev and "start" in ev and "dateTime" in ev["start"]:
-                ev_start = parse_iso_datetime(ev["start"]["dateTime"]).astimezone(
-                    get_workspace_tz()
-                )
-                rem_dt = ev_start - timedelta(hours=1)
-                due_iso = f"{rem_dt.strftime('%Y-%m-%dT%H:%M:%S')}{tz_formatted}"
+                ws_tz = get_workspace_tz()
+                ev_start_utc = parse_iso_datetime(ev["start"]["dateTime"]).astimezone(timezone.utc)
+                rem_dt = (ev_start_utc - timedelta(hours=1)).astimezone(ws_tz)
+                due_iso = rem_dt.isoformat()
             elif allow_default_entities:
                 due_iso = f"{as_of_dt.year}-09-23T08:00:00{tz_formatted}"
             else:
@@ -348,7 +356,16 @@ class ActionParser:
             elif not is_pm and "am" not in time_raw and hour <= 6:
                 hour += 12
 
-            due_iso = f"{target_day.year}-{target_day.month:02d}-{target_day.day:02d}T{hour:02d}:{minute:02d}:00{tz_formatted}"
+            due_dt = datetime(
+                target_day.year,
+                target_day.month,
+                target_day.day,
+                hour,
+                minute,
+                0,
+                tzinfo=get_workspace_tz(),
+            )
+            due_iso = due_dt.isoformat()
             return [{"type": "reminder.create", "args": {"due": due_iso, "text": task_text}}]
 
         # Slack channel message: "Tell the route planner channel we're launching October 21" or "Post in #general hello"
